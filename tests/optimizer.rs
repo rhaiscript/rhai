@@ -275,3 +275,16 @@ fn test_optimizer_preserve_result() {
         }
     }
 }
+
+#[cfg(not(feature = "no_function"))]
+#[test]
+fn test_optimizer_fn_params_shadow_scope_constants() {
+    let mut engine = Engine::new();
+    engine.set_optimization_level(OptimizationLevel::Full);
+
+    let mut scope = Scope::new();
+    scope.push_constant("x", 42 as INT);
+
+    let ast = engine.compile_with_scope(&scope, "fn f(x) { x + 1 } f(1)").unwrap();
+    assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 2);
+}
