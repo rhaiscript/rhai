@@ -288,3 +288,29 @@ fn test_optimizer_fn_params_shadow_scope_constants() {
     let ast = engine.compile_with_scope(&scope, "fn f(x) { x + 1 } f(1)").unwrap();
     assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 2);
 }
+
+#[cfg(not(feature = "no_index"))]
+#[test]
+fn test_optimizer_switch_conditions() {
+    let script = r#"
+        switch [1, 2] {
+            [1, 2] if x > 50 => 1,
+            [1, 2] if x > 40 => 2,
+            [1, 2] if x > 30 => 3,
+            _ => 4
+        }
+    "#;
+    let script2 = "switch [1, 2] { [1, 2] if x > 40 => 1, [1, 2] => 2, _ => 3 }";
+
+    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+        let mut engine = Engine::new();
+        engine.set_optimization_level(level);
+
+        for (x, r1, r2) in [(60, 1, 1), (42, 2, 1), (35, 3, 2), (1, 4, 2)] {
+            let mut scope = Scope::new();
+            scope.push("x", x as INT);
+            assert_eq!(engine.eval_with_scope::<INT>(&mut scope, script).unwrap(), r1, "x = {x} ({level:?})");
+            assert_eq!(engine.eval_with_scope::<INT>(&mut scope, script2).unwrap(), r2, "x = {x} ({level:?})");
+        }
+    }
+}

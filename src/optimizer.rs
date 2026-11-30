@@ -571,51 +571,54 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
 
             // First check hashes
             if let Some(case) = cases.get(&hash) {
-                match case.blocks.as_slice() {
-                    [] => (),
-                    [index] => {
-                        let mut b = mem::take(&mut expressions[*index]);
-                        cases.clear();
+                let mut blocks = case
+                    .blocks
+                    .iter()
+                    .copied()
+                    .filter(|&n| !matches!(expressions[n].lhs, Expr::BoolConstant(false, ..)));
 
-                        if matches!(b.lhs, Expr::BoolConstant(true, ..)) {
-                            // Promote the matched case
-                            let mut statements = Stmt::Expr(b.rhs.take().into());
-                            optimize_stmt(&mut statements, state, true);
-                            *stmt = statements;
-                        } else {
-                            // switch const { case if condition => stmt, _ => def } => if condition { stmt } else { def }
-                            optimize_expr(&mut b.lhs, state, false);
-
-                            let branch = def_case.map_or(StmtBlock::NONE, |index| {
-                                let mut def_stmt = Stmt::Expr(expressions[index].rhs.take().into());
-                                optimize_stmt(&mut def_stmt, state, true);
-                                def_stmt.into()
-                            });
-                            let body = Stmt::Expr(b.rhs.take().into()).into();
-                            let expr = b.lhs.take();
-
-                            *stmt = Stmt::If(
-                                FlowControl { expr, body, branch }.into(),
-                                match_expr.start_position(),
-                            );
-                        }
-
+                match blocks.next() {
+                    None => (),
+                    Some(index)
+                        if matches!(expressions[index].lhs, Expr::BoolConstant(true, ..)) =>
+                    {
+                        // Promote the matched case
+                        let mut statements = Stmt::Expr(expressions[index].rhs.take().into());
+                        optimize_stmt(&mut statements, state, true);
+                        *stmt = statements;
                         state.set_dirty();
                         return;
                     }
-                    _ => {
-                        for &index in &case.blocks {
-                            let mut b = mem::take(&mut expressions[index]);
+                    Some(index)
+                        if blocks.next().is_none()
+                            && !ranges.iter().any(|r| r.contains(&value)) =>
+                    {
+                        // switch const { case if condition => stmt, _ => def } => if condition { stmt } else { def }
+                        let mut b = mem::take(&mut expressions[index]);
+                        optimize_expr(&mut b.lhs, state, false);
 
-                            if matches!(b.lhs, Expr::BoolConstant(true, ..)) {
-                                // Promote the matched case
-                                let mut statements = Stmt::Expr(b.rhs.take().into());
-                                optimize_stmt(&mut statements, state, true);
-                                *stmt = statements;
-                                state.set_dirty();
-                                return;
-                            }
+                        let branch = def_case.map_or(StmtBlock::NONE, |index| {
+                            let mut def_stmt = Stmt::Expr(expressions[index].rhs.take().into());
+                            optimize_stmt(&mut def_stmt, state, true);
+                            def_stmt.into()
+                        });
+                        let body = Stmt::Expr(b.rhs.take().into()).into();
+                        let expr = b.lhs.take();
+
+                        *stmt = Stmt::If(
+                            FlowControl { expr, body, branch }.into(),
+                            match_expr.start_position(),
+                        );
+                        state.set_dirty();
+                        return;
+                    }
+                    Some(..) => {
+                        // Multiple conditions must be evaluated in order - keep the `switch`
+                        for b in &mut *expressions {
+                            optimize_expr(&mut b.lhs, state, false);
+                            optimize_expr(&mut b.rhs, state, false);
                         }
+                        return;
                     }
                 }
             }
