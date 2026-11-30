@@ -29,7 +29,7 @@ Bug fixes
 * `Engine::parse_json` (and the `parse_json` function without the `metadata` feature) no longer evaluates expressions in the JSON text, including arithmetic expressions. The filter now only admits valid JSON literal tokens (thanks [`@Rockyrok77`](https://github.com/Rockyrok77) [`#1221`](https://github.com/rhaiscript/rhai/pull/1221)).
 * The optimizer no longer drops the value of a `try` block, nor returns a previous value when a block ends with `{}` or with `return;` after a loop or `try` statement (thanks [`@bardrop`](https://github.com/bardrop) [`#1225`](https://github.com/rhaiscript/rhai/pull/1225)).
 * Operations performed inside a closure called back from a native function (e.g. a closure passed to `map`, `filter` or `sort`) now count towards `max_operations` and the count reported to `Engine::on_progress`. Previously they were counted on a copy of the state and lost, so such a script could run far past the limit (thanks [`@batcoun7ry`](https://github.com/batcoun7ry) and Claude [`#1226`](https://github.com/rhaiscript/rhai/issues/1226)).
-* A `switch` on a constant array or object map with several conditional cases for the same value no longer picks the wrong case when optimized.
+* A `switch` on a constant array or object map with several conditional cases for the same value no longer picks the wrong case when optimized (thanks [`@bardrop`](https://github.com/bardrop) [`#1232`](https://github.com/rhaiscript/rhai/pull/1232)).
 
 Enhancements
 ------------
