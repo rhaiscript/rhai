@@ -18,6 +18,7 @@ Bug fixes
 * A function called inside a module now resolves correctly instead of incorrectly using a cached resolution (thanks [`@yuvalrakavy`](https://github.com/yuvalrakavy) [`#1211`](https://github.com/rhaiscript/rhai/pull/1211)).
 * Rhai and Rhai Grain now properly enforce object map size limits in all mutation scenarios ([`#1214`](https://github.com/rhaiscript/rhai/issues/1214)).
 * (Fuzzing) Fixed panic when assigning to a property of a constant object.
+* Function parameters are no longer incorrectly replaced by same-named constants from an external `Scope` during optimization ([`#1231`](https://github.com/rhaiscript/rhai/pull/1231)).
 * Fixed undefined behavior (an aliasing violation detected by Miri) when a variable is passed to a function that does not take its first argument by `&mut`, e.g. `x.contains("a")` or `f(x)` for a script function. This was a regression in 1.27.0.
 * `sort` and `sort_desc` no longer panic on an array of floating-point numbers that contains NaN. NaN now sorts after every other number (before them for `sort_desc`) (thanks [`@Rockyrok77`](https://github.com/Rockyrok77) ([`#1216`](https://github.com/rhaiscript/rhai/pull/1216)).
 * `sort` and `order` with a comparer now use a new sorting algorithm, which avoids panics when the comparer is not a total order (thanks [`@batcoun7ry`](https://github.com/batcoun7ry) and Claude [`#1227`](https://github.com/rhaiscript/rhai/issues/1227)).

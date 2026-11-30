@@ -1478,13 +1478,15 @@ impl Engine {
 
     /// Optimize a block of [statements][Stmt] at top level.
     ///
-    /// Constants and variables from the scope are added.
+    /// Constants and variables from the scope are added, followed by `extras`
+    /// (name and optional literal value) which shadow them.
     fn optimize_top_level(
         &self,
         statements: StmtBlockContainer,
         scope: Option<&Scope>,
         lib: &[crate::SharedModule],
         optimization_level: OptimizationLevel,
+        extras: &[(ImmutableString, Option<Dynamic>)],
     ) -> StmtBlockContainer {
         let mut statements = statements;
 
@@ -1519,6 +1521,11 @@ impl Engine {
                     },
                 );
             });
+
+        // Add extra variables (e.g. function parameters) which shadow everything above
+        extras.iter().for_each(|(name, value)| {
+            state.push_var(name.clone(), value.as_ref().map(Cow::Borrowed))
+        });
 
         optimize_stmt_block(statements, &mut state, true, false, true)
     }
@@ -1568,8 +1575,16 @@ impl Engine {
                         };
                         // Consume the statements block body and optimize it
                         let statements = body.take_statements();
-                        *body.statements_mut() =
-                            self.optimize_top_level(statements, scope, lib2, optimization_level);
+                        // Function parameters shadow constants and are never literals
+                        let params: crate::FnArgsVec<_> =
+                            fn_def.params.iter().map(|p| (p.clone(), None)).collect();
+                        *body.statements_mut() = self.optimize_top_level(
+                            statements,
+                            scope,
+                            lib2,
+                            optimization_level,
+                            &params,
+                        );
                         // Write back the optimized body
                         fn_def.body = crate::func::ScriptFuncPayload::Statements(body);
                         // Return it as a new `ScriptFuncDef`
@@ -1595,6 +1610,7 @@ impl Engine {
                     scope,
                     std::slice::from_ref(&lib),
                     optimization_level,
+                    &[],
                 ),
             },
             #[cfg(not(feature = "no_function"))]
