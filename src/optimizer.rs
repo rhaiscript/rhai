@@ -57,6 +57,9 @@ struct OptimizerState<'a> {
     caches: Caches,
     /// Optimization level.
     optimization_level: OptimizationLevel,
+    /// Script-global bindings visible to the function being optimized.
+    #[cfg(all(not(feature = "no_function"), not(feature = "no_module")))]
+    function_globals: &'a [(ImmutableString, Option<Dynamic>)],
 }
 
 impl<'a> OptimizerState<'a> {
@@ -85,6 +88,8 @@ impl<'a> OptimizerState<'a> {
             global: _global,
             caches: Caches::new(),
             optimization_level,
+            #[cfg(all(not(feature = "no_function"), not(feature = "no_module")))]
+            function_globals: &[],
         }
     }
     /// Set the [`AST`] state to be dirty (i.e. changed).
@@ -148,18 +153,72 @@ impl<'a> OptimizerState<'a> {
     }
 }
 
+#[cfg(not(feature = "no_function"))]
+type GlobalBindings = Vec<(ImmutableString, Option<Dynamic>)>;
+
+#[cfg(not(feature = "no_function"))]
+fn record_global_snapshot(
+    snapshots: &mut [(usize, GlobalBindings)],
+    counter: usize,
+    is_last: bool,
+    state: &OptimizerState,
+    base: usize,
+    seen_constants: &[ImmutableString],
+) {
+    for (_, snapshot) in snapshots
+        .iter_mut()
+        .filter(|(boundary, _)| *boundary == counter || (is_last && *boundary > counter))
+    {
+        *snapshot = state.variables[base..]
+            .iter()
+            .filter(|(name, _)| seen_constants.contains(name))
+            .map(|(name, value)| {
+                (
+                    name.clone(),
+                    if state.propagate_constants {
+                        value.as_deref().cloned()
+                    } else {
+                        None
+                    },
+                )
+            })
+            .collect();
+    }
+}
+
 /// Optimize a block of [statements][Stmt].
 fn optimize_stmt_block(
-    mut statements: StmtBlockContainer,
+    statements: StmtBlockContainer,
     state: &mut OptimizerState,
     preserve_result: bool,
     is_internal: bool,
     reduce_return: bool,
 ) -> StmtBlockContainer {
+    optimize_stmt_block_with_snapshots(
+        statements,
+        state,
+        preserve_result,
+        is_internal,
+        reduce_return,
+        #[cfg(not(feature = "no_function"))]
+        None,
+    )
+}
+
+fn optimize_stmt_block_with_snapshots(
+    mut statements: StmtBlockContainer,
+    state: &mut OptimizerState,
+    preserve_result: bool,
+    is_internal: bool,
+    reduce_return: bool,
+    #[cfg(not(feature = "no_function"))] mut snapshots: Option<&mut [(usize, GlobalBindings)]>,
+) -> StmtBlockContainer {
     if statements.is_empty() {
         return statements;
     }
 
+    #[cfg(not(feature = "no_function"))]
+    let mut dead_statements = Vec::new();
     let mut is_dirty = state.is_dirty();
 
     let is_pure_for_this_block = if is_internal {
@@ -208,27 +267,59 @@ fn optimize_stmt_block(
 
         let orig_constants_len = state.variables.len(); // Original number of constants in the state, for restore later
         let orig_propagate_constants = state.propagate_constants;
+        #[cfg(not(feature = "no_function"))]
+        let mut seen_constants = Vec::new();
+        #[cfg(not(feature = "no_function"))]
+        let mut declaration_counter = 0;
 
         // Remove everything following control flow breaking statements
-        let mut dead_code = false;
+        #[cfg(not(feature = "no_function"))]
+        let has_snapshots = snapshots.is_some();
+        #[cfg(feature = "no_function")]
+        let has_snapshots = false;
 
-        statements.retain(|stmt| {
-            if dead_code {
-                state.set_dirty();
-                false
-            } else if stmt.is_control_flow_break() {
-                dead_code = true;
-                true
-            } else {
-                true
+        if !has_snapshots {
+            let mut dead_code = false;
+            statements.retain(|stmt| {
+                if dead_code {
+                    state.set_dirty();
+                    false
+                } else {
+                    dead_code = stmt.is_control_flow_break();
+                    true
+                }
+            });
+        } else {
+            #[cfg(not(feature = "no_function"))]
+            {
+                if let Some(index) = statements.iter().position(Stmt::is_control_flow_break) {
+                    if index + 1 < statements.len() {
+                        let mut newly_dead: Vec<_> = statements.drain(index + 1..).collect();
+                        newly_dead.append(&mut dead_statements);
+                        dead_statements = newly_dead;
+                        state.set_dirty();
+                    }
+                }
             }
-        });
+        }
 
         // Optimize each statement in the block
         let len = statements.len();
         statements.iter_mut().enumerate().for_each(|(index, stmt)| {
             match stmt {
                 Stmt::Var(x, options, ..) => {
+                    #[cfg(not(feature = "no_function"))]
+                    if let Some(snapshots) = &mut snapshots {
+                        record_global_snapshot(
+                            snapshots,
+                            declaration_counter,
+                            false,
+                            state,
+                            orig_constants_len,
+                            &seen_constants,
+                        );
+                        declaration_counter += 1;
+                    }
                     optimize_expr(&mut x.1, state, false);
 
                     let value = if options.contains(ASTFlags::CONSTANT) && x.1.is_constant() {
@@ -238,12 +329,56 @@ fn optimize_stmt_block(
                         // variable
                         None
                     };
+                    #[cfg(not(feature = "no_function"))]
+                    if options.contains(ASTFlags::CONSTANT) {
+                        if snapshots.is_some() {
+                            seen_constants.push(x.0.name.clone());
+                        }
+                    }
                     state.push_var(x.0.name.clone(), value);
                 }
                 // Optimize the statement, preserve result if necessary only for the last one
                 _ => optimize_stmt(stmt, state, preserve_result && (index >= len - 1)),
             }
         });
+        #[cfg(not(feature = "no_function"))]
+        if let Some(snapshots) = &mut snapshots {
+            // Unreachable initializers must not eagerly call native functions.
+            let level = state.optimization_level;
+            state.optimization_level = OptimizationLevel::Simple;
+            for stmt in &mut dead_statements {
+                if let Stmt::Var(x, options, ..) = stmt {
+                    record_global_snapshot(
+                        snapshots,
+                        declaration_counter,
+                        false,
+                        state,
+                        orig_constants_len,
+                        &seen_constants,
+                    );
+                    declaration_counter += 1;
+                    optimize_expr(&mut x.1, state, false);
+                    let value = if options.contains(ASTFlags::CONSTANT) && x.1.is_constant() {
+                        Some(Cow::Owned(x.1.get_literal_value(None).unwrap()))
+                    } else {
+                        None
+                    };
+                    if options.contains(ASTFlags::CONSTANT) {
+                        seen_constants.push(x.0.name.clone());
+                    }
+                    state.push_var(x.0.name.clone(), value);
+                }
+            }
+            record_global_snapshot(
+                snapshots,
+                declaration_counter,
+                true,
+                state,
+                orig_constants_len,
+                &seen_constants,
+            );
+            state.optimization_level = level;
+        }
 
         // Remove all pure statements except the last one
         let mut index = 0;
@@ -1429,7 +1564,21 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
 
         // constant-name
         #[cfg(not(feature = "no_module"))]
-        Expr::Variable(x, ..) if !x.2.is_empty() => (),
+        Expr::Variable(x, .., _pos) if !x.2.is_empty() => {
+            #[cfg(not(feature = "no_function"))]
+            if state.propagate_constants
+                && x.2.path.len() == 1
+                && x.2.root() == crate::engine::KEYWORD_GLOBAL
+            {
+                if let Some(value) = state.function_globals.iter().rev()
+                    .find(|(name, _)| name == &x.1)
+                    .and_then(|(_, value)| value.as_ref())
+                {
+                    *expr = Expr::from_dynamic(value.clone(), *_pos);
+                    state.set_dirty();
+                }
+            }
+        }
         Expr::Variable(x, .., pos) if state.propagate_constants && state.find_literal_constant(&x.1).is_some() => {
             // Replace constant with value
             *expr = Expr::from_dynamic(state.find_literal_constant(&x.1).unwrap().clone(), *pos);
@@ -1490,6 +1639,11 @@ impl Engine {
         lib: &[crate::SharedModule],
         optimization_level: OptimizationLevel,
         extras: &[(ImmutableString, Option<Dynamic>)],
+        #[cfg(not(feature = "no_function"))] function_globals: &[(
+            ImmutableString,
+            Option<Dynamic>,
+        )],
+        #[cfg(not(feature = "no_function"))] snapshots: Option<&mut [(usize, GlobalBindings)]>,
     ) -> StmtBlockContainer {
         let mut statements = statements;
 
@@ -1501,6 +1655,12 @@ impl Engine {
 
         // Set up the state
         let mut state = OptimizerState::new(self, lib, scope, optimization_level);
+        #[cfg(all(not(feature = "no_function"), not(feature = "no_module")))]
+        {
+            state.function_globals = function_globals;
+        }
+        #[cfg(all(not(feature = "no_function"), feature = "no_module"))]
+        let _ = function_globals;
 
         // Add constants from global modules
         self.global_modules
@@ -1530,7 +1690,15 @@ impl Engine {
             state.push_var(name.clone(), value.as_ref().map(Cow::Borrowed))
         });
 
-        optimize_stmt_block(statements, &mut state, true, false, true)
+        optimize_stmt_block_with_snapshots(
+            statements,
+            &mut state,
+            true,
+            false,
+            true,
+            #[cfg(not(feature = "no_function"))]
+            snapshots,
+        )
     }
 
     /// Optimize a collection of statements and functions into an [`AST`].
@@ -1545,18 +1713,61 @@ impl Engine {
         let mut statements = statements;
 
         #[cfg(not(feature = "no_function"))]
+        let mut snapshots =
+            if !self.fold_global_constants() || optimization_level == OptimizationLevel::None {
+                Vec::new()
+            } else {
+                let mut counters: Vec<_> = functions
+                    .as_ref()
+                    .iter()
+                    .map(|f| f.global_declarations)
+                    .collect();
+                counters.sort_unstable();
+                counters.dedup();
+                counters
+                    .into_iter()
+                    .map(|counter| (counter, Vec::new()))
+                    .collect()
+            };
+        #[cfg(not(feature = "no_function"))]
+        let signatures: crate::Shared<crate::Module> =
+            if optimization_level == OptimizationLevel::None {
+                crate::Module::new().into()
+            } else {
+                crate::Module::from(
+                    functions
+                        .as_ref()
+                        .iter()
+                        .map(|fn_def| fn_def.clone_function_signatures().into()),
+                )
+                .into()
+            };
+        #[cfg(not(feature = "no_function"))]
+        let optimized_top_level = self.fold_global_constants()
+            && optimization_level != OptimizationLevel::None
+            && !snapshots.is_empty()
+            && statements
+                .iter()
+                .any(|stmt| matches!(stmt, Stmt::Var(_, flags, ..) if flags.contains(ASTFlags::CONSTANT)));
+        #[cfg(not(feature = "no_function"))]
+        if optimized_top_level {
+            statements = self.optimize_top_level(
+                statements,
+                scope,
+                std::slice::from_ref(&signatures),
+                optimization_level,
+                &[],
+                &[],
+                Some(&mut snapshots),
+            );
+        }
+
+        #[cfg(not(feature = "no_function"))]
         let lib: crate::Shared<_> = if optimization_level == OptimizationLevel::None {
             crate::Module::from(functions).into()
         } else {
             // We only need the script library's signatures for optimization purposes
-            let lib2 = crate::Module::from(
-                functions
-                    .as_ref()
-                    .iter()
-                    .map(|fn_def| fn_def.clone_function_signatures().into()),
-            );
-
-            let lib2 = &[lib2.into()];
+            let lib2 = std::slice::from_ref(&signatures);
 
             crate::Module::from(functions.into_iter().map(|fn_def| {
                 // Optimize the function body
@@ -1578,15 +1789,41 @@ impl Engine {
                         };
                         // Consume the statements block body and optimize it
                         let statements = body.take_statements();
-                        // Function parameters shadow constants and are never literals
-                        let params: crate::FnArgsVec<_> =
-                            fn_def.params.iter().map(|p| (p.clone(), None)).collect();
+                        // Ordinary parameters and local captures shadow globals.
+                        let snapshot = snapshots
+                            .iter()
+                            .find(|(counter, ..)| *counter == fn_def.global_declarations);
+                        let globals = snapshot.map_or(&[][..], |(_, vars)| vars.as_slice());
+                        let mut params: Vec<_> = globals
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, (name, value))| {
+                                value.is_some()
+                                    && !globals[index + 1..].iter().any(|(n, _)| n == name)
+                            })
+                            .map(|(_, (name, value))| (name.clone(), value.clone()))
+                            .collect();
+                        params.extend(fn_def.params.iter().map(|p| {
+                            #[cfg(not(feature = "no_closure"))]
+                            let value = fn_def
+                                .potential_global_captures
+                                .iter()
+                                .any(|name| name == p)
+                                .then(|| globals.iter().rev().find(|(name, _)| name == p))
+                                .flatten()
+                                .and_then(|(_, value)| value.clone());
+                            #[cfg(feature = "no_closure")]
+                            let value = None;
+                            (p.clone(), value)
+                        }));
                         *body.statements_mut() = self.optimize_top_level(
                             statements,
                             scope,
                             lib2,
                             optimization_level,
                             &params,
+                            globals,
+                            None,
                         );
                         // Write back the optimized body
                         fn_def.body = crate::func::ScriptFuncPayload::Statements(body);
@@ -1608,12 +1845,18 @@ impl Engine {
         AST::new(
             match optimization_level {
                 OptimizationLevel::None => statements,
+                #[cfg(not(feature = "no_function"))]
+                _ if optimized_top_level => statements,
                 OptimizationLevel::Simple | OptimizationLevel::Full => self.optimize_top_level(
                     statements,
                     scope,
                     std::slice::from_ref(&lib),
                     optimization_level,
                     &[],
+                    #[cfg(not(feature = "no_function"))]
+                    &[],
+                    #[cfg(not(feature = "no_function"))]
+                    None,
                 ),
             },
             #[cfg(not(feature = "no_function"))]

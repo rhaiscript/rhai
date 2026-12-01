@@ -135,6 +135,10 @@ impl GrainFunctions {
                     #[cfg(not(feature = "no_object"))]
                     this_type: f.this_type.map(name),
                     params: f.params.iter().map(|&p| name(p)).collect(),
+                    #[cfg(not(feature = "no_optimize"))]
+                    global_declarations: usize::MAX,
+                    #[cfg(all(not(feature = "no_optimize"), not(feature = "no_closure")))]
+                    potential_global_captures: <_>::default(),
                     #[cfg(feature = "metadata")]
                     comments: <_>::default(),
                 }

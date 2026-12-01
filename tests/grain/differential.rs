@@ -67,6 +67,31 @@ fn run_vm(engine: &Engine, source: &str) -> Outcome {
     Outcome { result, scope: snapshot_scope(&scope) }
 }
 
+#[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+#[test]
+fn folded_global_constants_agree() {
+    let mut engine = corpus::engine();
+    engine.set_fold_global_constants(true);
+    let script = "const X = 1; fn f() { X } const X = 2; f()";
+    let stock = run_stock(&engine, script);
+    let vm = run_vm(&engine, script);
+    assert_eq!(stock.result.as_deref(), Ok("1"));
+    assert_eq!(vm, stock);
+
+    #[cfg(not(feature = "no_module"))]
+    {
+        let script = "const X = 1; fn f(X) { global::X + X } const X = 2; f(10)";
+        let stock = run_stock(&engine, script);
+        assert_eq!(stock.result.as_deref(), Ok("11"));
+        assert_eq!(run_vm(&engine, script), stock);
+
+        let script = "const X = 1; fn f() { call(|| global::X) } const X = 2; f()";
+        let stock = run_stock(&engine, script);
+        assert_eq!(stock.result.as_deref(), Ok("1"));
+        assert_eq!(run_vm(&engine, script), stock);
+    }
+}
+
 #[test]
 fn vm_agrees_with_rhai() {
     let engine = corpus::engine();

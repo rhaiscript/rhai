@@ -73,6 +73,12 @@ pub struct ScriptFuncDef {
     pub this_type: Option<ImmutableString>,
     /// Names of function parameters.
     pub params: FnArgsVec<ImmutableString>,
+    /// Number of global declarations preceding this function.
+    #[cfg(not(feature = "no_optimize"))]
+    pub(crate) global_declarations: usize,
+    /// Closure captures that may resolve to script-global constants.
+    #[cfg(all(not(feature = "no_optimize"), not(feature = "no_closure")))]
+    pub(crate) potential_global_captures: Box<[ImmutableString]>,
     /// _(metadata)_ Function doc-comments (if any). Exported under the `metadata` feature only.
     ///
     /// Doc-comments are comment lines beginning with `///` or comment blocks beginning with `/**`,
@@ -104,6 +110,10 @@ impl ScriptFuncDef {
             #[cfg(not(feature = "no_object"))]
             this_type: self.this_type.clone(),
             params: self.params.clone(),
+            #[cfg(not(feature = "no_optimize"))]
+            global_declarations: self.global_declarations,
+            #[cfg(all(not(feature = "no_optimize"), not(feature = "no_closure")))]
+            potential_global_captures: self.potential_global_captures.clone(),
             #[cfg(feature = "metadata")]
             comments: <_>::default(),
         }

@@ -1,6 +1,304 @@
 #![cfg(not(feature = "no_optimize"))]
 use rhai::{Engine, FuncRegistration, OptimizationLevel, Scope, INT};
 
+#[cfg(not(feature = "no_function"))]
+#[test]
+fn test_fold_global_constants_in_functions() {
+    let mut engine = Engine::new();
+    assert!(!engine.fold_global_constants());
+    assert!(engine.eval::<INT>("const X = 1; fn f() { X } f()").is_err());
+    engine.set_fold_global_constants(true);
+
+    assert_eq!(engine.eval::<INT>("const X = 1; fn f() { X } const X = 2; fn g() { X } f() * 10 + g()").unwrap(), 12);
+    assert_eq!(engine.eval::<INT>("const A = 40; const X = A + 2; fn f() { X } f()").unwrap(), 42);
+    assert_eq!(engine.eval::<INT>("const X = 1; fn f(X) { X } fn g() { let X = 3; X } f(2) + g()").unwrap(), 5);
+    assert!(engine.eval::<INT>("const X = 1; let X = 2; fn f() { X } f()").is_err());
+    assert_eq!(engine.eval::<INT>("let result = f(); const X = 42; fn f() { X } result").unwrap(), 42);
+
+    engine.set_optimization_level(OptimizationLevel::None);
+    assert!(engine.eval::<INT>("const X = 1; fn f() { X } f()").is_err());
+}
+
+#[cfg(not(feature = "no_function"))]
+#[test]
+fn test_fold_global_constants_after_return() {
+    let mut engine = Engine::new();
+    engine.set_fold_global_constants(true);
+    let ast = engine.compile("return; const X = 40 + 2; fn f() { X } const X = 3; fn g() { X }").unwrap();
+    let mut scope = Scope::new();
+    let options = rhai::CallFnOptions::new().eval_ast(false);
+    assert_eq!(engine.call_fn_with_options::<INT>(options, &mut scope, &ast, "f", ()).unwrap(), 42);
+    let options = rhai::CallFnOptions::new().eval_ast(false);
+    assert_eq!(engine.call_fn_with_options::<INT>(options, &mut scope, &ast, "g", ()).unwrap(), 3);
+
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = calls.clone();
+    engine.register_fn("side_effect", move || {
+        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        42 as INT
+    });
+    engine.set_optimization_level(OptimizationLevel::Full);
+    let ast = engine.compile("return; const X = side_effect(); fn f() { X }").unwrap();
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    let options = rhai::CallFnOptions::new().eval_ast(false);
+    assert!(engine.call_fn_with_options::<INT>(options, &mut scope, &ast, "f", ()).is_err());
+
+    let ast = engine.compile("if true { return; } const X = 40; return; const Y = X + 2; fn f() { Y }").unwrap();
+    let options = rhai::CallFnOptions::new().eval_ast(false);
+    assert_eq!(engine.call_fn_with_options::<INT>(options, &mut scope, &ast, "f", ()).unwrap(), 42);
+}
+
+#[cfg(not(feature = "no_function"))]
+#[test]
+fn test_fold_global_constants_with_scope_and_ast_merge() {
+    let mut engine = Engine::new();
+    engine.set_fold_global_constants(true);
+    engine.register_fn("unfoldable", || 99 as INT);
+    let mut scope = Scope::new();
+    scope.push_constant("X", 7 as INT);
+
+    let ast = engine.compile_with_scope(&scope, "const X = unfoldable(); fn f() { X }").unwrap();
+    let options = rhai::CallFnOptions::new().eval_ast(false);
+    assert_eq!(engine.call_fn_with_options::<INT>(options, &mut Scope::new(), &ast, "f", ()).unwrap(), 7);
+    let ast = engine.compile_with_scope(&scope, "let X = 2; fn f() { X } f()").unwrap();
+    assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 7);
+
+    let ast = engine.compile("const X = 1; fn f() { X }").unwrap();
+    let other = engine.compile("const X = 2; f()").unwrap();
+    assert_eq!(engine.eval_ast::<INT>(&ast.merge(&other)).unwrap(), 1);
+    assert_eq!(engine.eval_ast::<INT>(&ast.clone_functions_only().merge(&other)).unwrap(), 1);
+
+    engine.set_optimization_level(OptimizationLevel::None);
+    let first = engine.compile("const X = 1; fn f() { X }").unwrap();
+    let second = engine.compile("const X = 2; fn g() { X } f() * 10 + g()").unwrap();
+    let merged = first.merge(&second);
+    let optimized = engine.optimize_ast(&Scope::new(), merged, OptimizationLevel::Simple);
+    assert_eq!(engine.eval_ast::<INT>(&optimized).unwrap(), 12);
+    let optimized = engine.optimize_ast(&Scope::new(), second, OptimizationLevel::Simple);
+    assert_eq!(
+        engine
+            .call_fn_with_options::<INT>(rhai::CallFnOptions::new().eval_ast(false), &mut Scope::new(), &optimized, "g", ())
+            .unwrap(),
+        2
+    );
+
+    let first = engine.compile("const X = 1; fn f() { X }").unwrap();
+    let second = engine.compile("const X = 2; fn g() { X } fn excluded() { 0 } f() * 10 + g()").unwrap();
+    let mut combined = first.clone();
+    combined.combine_filtered(second.clone(), |_, _, _, name, _| name != "excluded");
+    let optimized = engine.optimize_ast(&Scope::new(), combined, OptimizationLevel::Simple);
+    assert_eq!(engine.eval_ast::<INT>(&optimized).unwrap(), 12);
+    assert!(engine
+        .call_fn_with_options::<INT>(rhai::CallFnOptions::new().eval_ast(false), &mut Scope::new(), &optimized, "excluded", ())
+        .is_err());
+    let optimized = engine.optimize_ast(&Scope::new(), first, OptimizationLevel::Simple);
+    assert_eq!(
+        engine
+            .call_fn_with_options::<INT>(rhai::CallFnOptions::new().eval_ast(false), &mut Scope::new(), &optimized, "f", ())
+            .unwrap(),
+        1
+    );
+
+    let first = engine.compile("const X = 1; fn f() { X }").unwrap();
+    let later = engine.compile("const X = 2;").unwrap();
+    let detached = first.clone_functions_only().merge(&later);
+    let optimized = engine.optimize_ast(&Scope::new(), detached, OptimizationLevel::Simple);
+    assert!(engine
+        .call_fn_with_options::<INT>(rhai::CallFnOptions::new().eval_ast(false), &mut Scope::new(), &optimized, "f", ())
+        .is_err());
+    let mut cleared = first.clone();
+    cleared.clear_statements().combine(later);
+    let optimized = engine.optimize_ast(&Scope::new(), cleared, OptimizationLevel::Simple);
+    assert!(engine
+        .call_fn_with_options::<INT>(rhai::CallFnOptions::new().eval_ast(false), &mut Scope::new(), &optimized, "f", ())
+        .is_err());
+    let optimized = engine.optimize_ast(&Scope::new(), first, OptimizationLevel::Simple);
+    assert_eq!(
+        engine
+            .call_fn_with_options::<INT>(rhai::CallFnOptions::new().eval_ast(false), &mut Scope::new(), &optimized, "f", ())
+            .unwrap(),
+        1
+    );
+}
+
+#[cfg(not(feature = "no_function"))]
+#[test]
+fn test_reoptimize_global_constant_declaration_order() {
+    let mut engine = Engine::new();
+    engine.set_optimization_level(OptimizationLevel::None);
+    let ast = engine.compile("const X = 1; fn f() { X } const X = 2; fn g() { X } f() * 10 + g()").unwrap();
+    engine.set_fold_global_constants(true);
+    let ast = engine.optimize_ast(&Scope::new(), ast, OptimizationLevel::Simple);
+    assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 12);
+
+    let ast = engine.compile("const X = 1; let X = 2; fn f() { X }").unwrap();
+    let ast = engine.optimize_ast(&Scope::new(), ast, OptimizationLevel::Simple);
+    assert!(engine
+        .call_fn_with_options::<INT>(rhai::CallFnOptions::new().eval_ast(false), &mut Scope::new(), &ast, "f", ())
+        .is_err());
+
+    #[cfg(not(feature = "no_closure"))]
+    {
+        engine.set_fold_global_constants(false);
+        let ast = engine
+            .compile(
+                "const X = 1; fn f() { call(|| { call(|| X) }) } \
+                 fn g() { let X = 2; call(|| { call(|| X) }) } f() * 10 + g()",
+            )
+            .unwrap();
+        engine.set_fold_global_constants(true);
+        let ast = engine.optimize_ast(&Scope::new(), ast, OptimizationLevel::Simple);
+        assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 12);
+    }
+}
+
+#[cfg(all(not(feature = "no_function"), not(feature = "no_closure")))]
+#[test]
+fn test_reoptimize_nested_closure_captures() {
+    let mut engine = Engine::new();
+    #[cfg(not(feature = "unchecked"))]
+    engine.set_max_expr_depths(64, 64);
+    let folded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let calls = folded.clone();
+    engine.register_fn("observe", move |x: INT| {
+        calls.lock().unwrap().push(x);
+        x
+    });
+    engine.set_optimization_level(OptimizationLevel::None);
+    let ast = engine
+        .compile(
+            "const X = 1; \
+             fn f() { call(|| { call(|| observe(X)) }) } \
+             fn g() { let X = 2; call(|| { call(|| observe(X)) }) } \
+             f() * 10 + g()",
+        )
+        .unwrap();
+    engine.set_fold_global_constants(true);
+    let ast = engine.optimize_ast(&Scope::new(), ast, OptimizationLevel::Full);
+    assert!(folded.lock().unwrap().contains(&1));
+    assert!(!folded.lock().unwrap().contains(&2));
+    assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 12);
+
+    engine.set_fold_global_constants(false);
+    let first = engine.compile("const X = 3;").unwrap();
+    let second = engine.compile("fn f() { call(|| { call(|| observe(X)) }) } f()").unwrap();
+    engine.set_fold_global_constants(true);
+    folded.lock().unwrap().clear();
+    let ast = engine.optimize_ast(&Scope::new(), first.merge(&second), OptimizationLevel::Full);
+    assert!(folded.lock().unwrap().contains(&3));
+    assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 3);
+
+    engine.set_fold_global_constants(false);
+    let ast = engine.compile(r#"const X = 1; fn f() { eval("let X = 2;"); call(|| X) } f()"#).unwrap();
+    engine.set_fold_global_constants(true);
+    let ast = engine.optimize_ast(&Scope::new(), ast, OptimizationLevel::Simple);
+    assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 2);
+}
+
+#[cfg(not(feature = "no_function"))]
+#[test]
+fn test_closure_identity_without_global_constants() {
+    let mut engine = Engine::new();
+    let first = engine.eval::<rhai::FnPtr>("fn f() { || 42 } f()").unwrap();
+    engine.set_fold_global_constants(true);
+    let second = engine.eval::<rhai::FnPtr>("fn f() { || 42 } f()").unwrap();
+    assert_eq!(first.fn_name(), second.fn_name());
+
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = calls.clone();
+    engine.register_fn("record", move |value: INT| {
+        log.lock().unwrap().push(value);
+        value
+    });
+    engine.set_optimization_level(OptimizationLevel::Full).set_fold_global_constants(false);
+    engine.compile("fn f() { record(1) } record(2)").unwrap();
+    let original = std::mem::take(&mut *calls.lock().unwrap());
+    engine.set_fold_global_constants(true);
+    engine.compile("fn f() { record(1) } record(2)").unwrap();
+    assert_eq!(*calls.lock().unwrap(), original);
+}
+
+#[cfg(all(not(feature = "no_function"), not(feature = "no_module")))]
+#[test]
+fn test_fold_qualified_global_constants_in_functions() {
+    let mut engine = Engine::new();
+    engine.set_fold_global_constants(true);
+    assert_eq!(engine.eval::<INT>("const X = 1; fn f(X) { global::X + X } const X = 2; f(10)").unwrap(), 11);
+    engine.set_optimization_level(OptimizationLevel::None);
+    let first = engine.compile("const X = 1; fn f() { global::X }").unwrap();
+    let second = engine.compile("const X = 2;").unwrap();
+    let ast = engine.optimize_ast(&Scope::new(), first.merge(&second), OptimizationLevel::Simple);
+    assert_eq!(
+        engine
+            .call_fn_with_options::<INT>(rhai::CallFnOptions::new().eval_ast(false), &mut Scope::new(), &ast, "f", ())
+            .unwrap(),
+        1
+    );
+}
+
+#[cfg(all(not(feature = "no_function"), not(feature = "no_module")))]
+#[test]
+fn test_fold_global_constants_in_anonymous_functions() {
+    let mut engine = Engine::new();
+    engine.set_fold_global_constants(true).set_strict_variables(true);
+    assert_eq!(engine.eval::<INT>("const X = 1; fn f() { call(|| global::X) } const X = 2; f()").unwrap(), 1);
+    assert_eq!(engine.eval::<INT>("const X = 42; fn f() { call(|| X) } f()").unwrap(), 42);
+    let first = engine.compile("const X = 1; fn f() { call(|| global::X) }").unwrap();
+    let second = engine.compile("const X = 2; fn g() { call(|| global::X) } f() * 10 + g()").unwrap();
+    assert_eq!(engine.eval_ast::<INT>(&first.merge(&second)).unwrap(), 12);
+}
+
+#[cfg(all(not(feature = "no_function"), not(feature = "no_closure")))]
+#[test]
+fn test_fold_global_constants_in_closures() {
+    let mut engine = Engine::new();
+    engine.set_fold_global_constants(true);
+    assert_eq!(engine.eval::<INT>("const X = 1; const f = || X; const X = 2; const g = || X; call(f) * 10 + call(g)").unwrap(), 12);
+    assert_eq!(
+        engine
+            .eval::<INT>(
+                "const X = 1; fn f() { let X = 2; call(|| { call(|| X) }) } \
+                 fn g() { call(|| { call(|| X) }) } f() * 10 + g()"
+            )
+            .unwrap(),
+        21
+    );
+    engine.register_fn("unfoldable", || 42 as INT);
+    assert_eq!(engine.eval::<INT>("const X = unfoldable(); const f = || X; call(f)").unwrap(), 42);
+    assert_eq!(engine.eval::<INT>(r#"const X = 1; fn f() { eval("let X = 2;"); call(|| X) } f()"#).unwrap(), 2);
+    assert_eq!(
+        engine
+            .eval::<INT>(
+                r#"const X = 1; fn g() { call(|| X) }
+                   fn f() { eval("let X = 2;"); call(|| X) } g() * 10 + f()"#
+            )
+            .unwrap(),
+        12
+    );
+}
+
+#[cfg(not(feature = "no_function"))]
+#[test]
+fn test_fold_global_constants_with_strict_variables() {
+    let mut engine = Engine::new();
+    engine.set_strict_variables(true);
+    assert!(engine.compile("const X = 1; fn f() { X }").is_err());
+    engine.set_fold_global_constants(true);
+    assert_eq!(engine.eval::<INT>("const X = 1; fn f() { X } f()").unwrap(), 1);
+    assert!(engine.compile("fn f() { X } const X = 1;").is_err());
+    assert!(engine.compile("const X = 1; let X = 2; fn f() { X }").is_err());
+    engine.register_fn("unfoldable", || 42 as INT);
+    assert!(engine.eval::<INT>("const X = unfoldable(); fn f() { X } f()").is_err());
+    engine.set_optimization_level(OptimizationLevel::Full);
+    assert_eq!(engine.eval::<INT>("const X = unfoldable(); fn f() { X } f()").unwrap(), 42);
+    engine.set_optimization_level(OptimizationLevel::None);
+    assert!(engine.compile("const X = 1; fn f() { X }").is_ok());
+    assert!(engine.eval::<INT>("const X = 1; fn f() { X } f()").is_err());
+    engine.set_optimization_level(OptimizationLevel::Simple);
+    #[cfg(not(feature = "no_closure"))]
+    assert_eq!(engine.eval::<INT>("const X = 42; fn f() { let g = || X; call(g) } f()").unwrap(), 42);
+}
+
 #[test]
 fn test_optimizer() {
     let mut engine = Engine::new();
