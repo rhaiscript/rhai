@@ -32,6 +32,9 @@ bitflags! {
         const FAIL_ON_INVALID_MAP_PROPERTY = 0b_0001_0000_0000;
         /// Fast operators mode?
         const FAST_OPS = 0b_0010_0000_0000;
+        /// Fold script-global constants into script-defined functions?
+        #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+        const FOLD_GLOBAL_CONSTANTS = 0b_0100_0000_0000;
     }
 }
 
@@ -247,6 +250,42 @@ impl Engine {
     #[inline(always)]
     pub fn set_strict_variables(&mut self, enable: bool) -> &mut Self {
         self.options.set(LangOptions::STRICT_VAR, enable);
+        self
+    }
+    /// Are script-global constants folded into script-defined functions?
+    ///
+    /// Default is `false`. Not available under `no_function` or `no_optimize`.
+    #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+    #[inline(always)]
+    #[must_use]
+    pub const fn fold_global_constants(&self) -> bool {
+        self.options.contains(LangOptions::FOLD_GLOBAL_CONSTANTS)
+    }
+    /// Set whether script-global constants are folded into script-defined functions.
+    ///
+    /// A constant is taken from the declarations preceding the function or closure. Both bare
+    /// names and `global::`-qualified names may be folded. This can change the result of a
+    /// qualified access if the constant is later shadowed or the `global` module is
+    /// overridden. An unfolded bare name does not gain access to script globals.
+    /// Folding requires optimization and cannot be undone on an already-optimized AST.
+    /// An optimized function may use a folded value even before its declaration executes.
+    /// Unreachable initializers are simplified without eagerly evaluating functions.
+    /// Re-optimization retains each function's original declaration boundary, but can
+    /// only use declarations still present in the AST. When ASTs are merged, incoming
+    /// functions are treated as following the merged statements.
+    /// Closures from independently compiled ASTs can share an identity if they were
+    /// declared before any script-global constant; merging such ASTs can therefore
+    /// cause one closure definition to replace another.
+    ///
+    /// When strict variables mode is enabled, this option also permits a function to refer
+    /// to a preceding script-global constant by its bare name. If the constant cannot be
+    /// folded, including when optimization is disabled, that reference may fail at runtime.
+    ///
+    /// Not available under `no_function` or `no_optimize`.
+    #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+    #[inline(always)]
+    pub fn set_fold_global_constants(&mut self, enable: bool) -> &mut Self {
+        self.options.set(LangOptions::FOLD_GLOBAL_CONSTANTS, enable);
         self
     }
     /// Raise error if an object map property does not exist?
