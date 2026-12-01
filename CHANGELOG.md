@@ -34,6 +34,7 @@ Bug fixes
 Enhancements
 ------------
 
+* `Engine::set_fold_global_constants` opts in to folding preceding script-global constants into script-defined functions.
 * Some parse errors now point to more reasonable positions (thanks [`@ksjdragon`](https://github.com/ksjdragofn) for the suggestion [`#1197`](https://github.com/rhaiscript/rhai/pull/1197))
 * Lazy-loading for Grain callbacks: a `Module` created by `Module::eval_grain_as_new` now looks up the functions of the Rhai Grain program only when called. The new `Vm::eval_with_lazy_callbacks` does the same for functions called back from native Rust functions, while `Vm::eval_with_callbacks` still registers every function up-front (thanks [`@ImTheSquid`](https://github.com/ImTheSquid) [`#1192`](https://github.com/rhaiscript/rhai/pull/1192)).
 * Function call dispatches now run faster due to optimization inlining a fast path (thanks [`@xorza`](https://github.com/xorza) [`#1199`](https://github.com/rhaiscript/rhai/pull/1199)).

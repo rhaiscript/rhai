@@ -2257,6 +2257,25 @@ impl Module {
         self
     }
 
+    #[cfg(all(
+        not(feature = "no_function"),
+        not(feature = "no_optimize"),
+        not(feature = "no_ast")
+    ))]
+    pub(crate) fn reset_script_global_declarations(&mut self, counter: usize) {
+        #[cfg(feature = "grain")]
+        self.register_grain_functions();
+        if let Some(functions) = &mut self.functions {
+            for (function, _) in functions.values_mut() {
+                if let RhaiFunc::Script { fn_def, .. } = function {
+                    if fn_def.global_declarations != counter {
+                        crate::func::shared_make_mut(fn_def).global_declarations = counter;
+                    }
+                }
+            }
+        }
+    }
+
     /// Filter out the functions, retaining only some script-defined functions based on a filter predicate.
     #[cfg(not(feature = "no_function"))]
     #[cfg(not(feature = "no_ast"))]

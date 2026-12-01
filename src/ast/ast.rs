@@ -239,7 +239,7 @@ impl AST {
     ///
     /// Not available under `no_function`.
     ///
-    /// This operation is cheap because functions are shared.
+    /// Functions are shared unless their global declaration boundaries need resetting.
     #[cfg(not(feature = "no_function"))]
     #[inline(always)]
     #[must_use]
@@ -251,7 +251,7 @@ impl AST {
     ///
     /// Not available under `no_function`.
     ///
-    /// This operation is cheap because functions are shared.
+    /// Functions are shared unless their global declaration boundaries need resetting.
     #[cfg(not(feature = "no_function"))]
     #[inline]
     #[must_use]
@@ -261,6 +261,8 @@ impl AST {
     ) -> Self {
         let mut lib = crate::Module::new();
         lib.merge_filtered(&self.lib, &filter);
+        #[cfg(not(feature = "no_optimize"))]
+        lib.reset_script_global_declarations(0);
         Self {
             source: self.source.clone(),
             #[cfg(feature = "metadata")]
@@ -477,6 +479,13 @@ impl AST {
         #[cfg(not(feature = "no_function"))]
         let lib = {
             let mut lib = self.lib.as_ref().clone();
+            #[cfg(not(feature = "no_optimize"))]
+            {
+                let mut incoming = other.lib.as_ref().clone();
+                incoming.reset_script_global_declarations(usize::MAX);
+                lib.merge_filtered(&incoming, &_filter);
+            }
+            #[cfg(feature = "no_optimize")]
             lib.merge_filtered(&other.lib, &_filter);
             lib
         };
@@ -613,6 +622,13 @@ impl AST {
 
         #[cfg(not(feature = "no_function"))]
         if !other.lib.is_empty() {
+            #[cfg(not(feature = "no_optimize"))]
+            {
+                let mut incoming = crate::func::shared_take_or_clone(other.lib);
+                incoming.reset_script_global_declarations(usize::MAX);
+                crate::func::shared_make_mut(&mut self.lib).merge_filtered(&incoming, &_filter);
+            }
+            #[cfg(feature = "no_optimize")]
             crate::func::shared_make_mut(&mut self.lib).merge_filtered(&other.lib, &_filter);
         }
 
@@ -697,6 +713,8 @@ impl AST {
     #[inline(always)]
     pub fn clear_statements(&mut self) -> &mut Self {
         self.body = <_>::default();
+        #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+        crate::func::shared_make_mut(&mut self.lib).reset_script_global_declarations(0);
         self
     }
     /// Extract all top-level literal constant and/or variable definitions.
