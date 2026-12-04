@@ -4244,12 +4244,15 @@ impl<'e> Vm<'e> {
                         // value and the kind to its stub. Anything else,
                         // `return` included, propagates unchanged.
                         Err(err) => match (site.on_loop_flow, &*err) {
-                            (Some(target), EvalAltResult::LoopBreak(is_break, value, ..)) => {
+                            (Some(surplus), EvalAltResult::LoopBreak(is_break, value, ..)) => {
                                 let (is_break, value) = (*is_break, value.clone());
-                                self.stack.truncate(operands);
+                                let base = operands.saturating_sub(surplus as usize);
+                                self.stack.truncate(base);
                                 self.stack.push(value);
                                 self.stack.push(Dynamic::from_bool(is_break));
-                                transfer!(target as usize);
+                                // CustomSyntax is 3 bytes and the following
+                                // normal-path Jump is 5 bytes.
+                                transfer!(pc + 8);
                                 continue;
                             }
                             _ => return Err(err),
