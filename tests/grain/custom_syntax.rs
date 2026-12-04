@@ -8,8 +8,9 @@
 //! a `return`, `break` or `continue` that escapes it, however, does *not*:
 //! it is raised with `Op::BreakFlow` as a genuine
 //! `EvalAltResult::Return`/`LoopBreak`, which propagates out of the input's
-//! chunk and the handler. A site inside a loop traps `break`/`continue` and
-//! jumps to the loop's exit; `return` propagates up to the function.
+//! chunk and the handler. A site inside a loop traps `break`/`continue` when
+//! its inputs contain explicit loop control; `return` propagates up to the
+//! function. Handler-generated loop control is not guaranteed to be trapped.
 
 // Only the engine is wanted here; the corpus scripts belong to the harnesses
 // that run all of them.
@@ -38,7 +39,8 @@ fn capture(scope: &Scope, result: Result<Dynamic, Box<rhai::EvalAltResult>>) -> 
 ///
 /// `writable` is the point of the exercise rather than a detail: a program
 /// that still fragments cannot cross a wire, so a case that passes while
-/// fragmenting has proved nothing about the feature.
+/// fragmenting has proved nothing about the feature. Writable programs are
+/// executed after a write/read round trip.
 #[track_caller]
 fn agree_with(engine: &Engine, source: &str, build: impl Fn(&mut Scope), writable: bool) {
     let ast = engine.compile(source).expect("must compile");
@@ -46,10 +48,8 @@ fn agree_with(engine: &Engine, source: &str, build: impl Fn(&mut Scope), writabl
 
     assert_eq!(program.residual_count() == 0, writable, "{source:?} fragments: {:?}", program.first_unsupported(),);
 
-    // A program that lowers has to pass the verifier too.
-    if let (true, Ok(artifact)) = (writable, program.write()) {
-        Program::read(&artifact).unwrap_or_else(|err| panic!("{source:?} must verify: {err:?}"));
-    }
+    let artifact = writable.then(|| program.write().unwrap_or_else(|err| panic!("{source:?} must write: {err:?}")));
+    let loaded = artifact.as_deref().map(|bytes| Program::read(bytes).unwrap_or_else(|err| panic!("{source:?} must verify: {err:?}")));
 
     let mut walked = Scope::new();
     build(&mut walked);
@@ -62,7 +62,7 @@ fn agree_with(engine: &Engine, source: &str, build: impl Fn(&mut Scope), writabl
     let mut run = Scope::new();
     build(&mut run);
     let actual = {
-        let result = Vm::new(engine).eval_with_scope(&mut run, &program);
+        let result = Vm::new(engine).eval_with_scope(&mut run, loaded.as_ref().unwrap_or(&program));
         capture(&run, result)
     };
 
@@ -182,6 +182,10 @@ fn escaping_break_and_continue_lower() {
         r#"let n = 0; for a in 0..3 { for b in 0..3 { exec { if b == 1 { break; } } n += 1; } n += 10; } n"#,
         // Not at the innermost level of the input either.
         r#"let n = 0; for a in 0..4 { exec { if a > 0 { if a < 3 { continue; } else { break; } } } n += 1; } n"#,
+        // Nested loops.
+        r#"let k = 0; let r = loop { if k >= 0 { for x in 0..2 { k += x; } exec { break 5; } } }; r"#,
+        r#"let k = 0; let r = loop { if k >= 0 { while k < 3 { k += 1; } exec { break k; } } }; r"#,
+        r#"let k = 0; let r = loop { if k >= 0 { for x in 0..2 { k += x; } break 5; } }; r"#,
     ] {
         agree_with(&engine, source, |_| {}, true);
     }
@@ -199,9 +203,25 @@ fn escaping_break_with_a_value_lowers() {
         r#"let r = loop { exec { if true { break; } } break 1; }; r"#,
         // The loop has no break value at all, so the trapped one is dropped.
         r#"let x = 0; loop { x += 1; exec { if x == 3 { break 99; } } if x > 5 { break; } } x"#,
+        // Nested loops must not hide an outer loop's valued break.
+        r#"let r = loop { for i in 0..3 { for j in 0..3 { break j; } } break 5; }; r"#,
+        // A break value in a nested loop must not make the outer loop value-bearing.
+        r#"let r = loop { for i in 0..3 { if i == 1 { break i; } } break; }; r"#,
     ] {
         agree_with(&engine, source, |_| {}, true);
     }
+}
+
+#[test]
+#[cfg(not(feature = "no_index"))]
+fn escaping_break_rotates_more_than_255_pending_operands() {
+    let engine = engine_with_exec();
+    let zeros = "0, ".repeat(260);
+    let source = format!(r#"let r = loop {{ [{zeros} exec {{ break 5; }}] }}; r"#);
+    agree_with(&engine, &source, |_| {}, true);
+
+    let source = format!(r#"let n = 0; for i in 0..2 {{ let a = [0, 0, {zeros} exec {{ 1 }}]; n += len(a); }} n"#);
+    agree_with(&engine, &source, |_| {}, true);
 }
 
 /// A trapped `break`/`continue` has to drop what the straight-line path would
@@ -298,14 +318,19 @@ fn escaping_break_with_container_operands_in_flight() {
 #[test]
 fn escaping_jump_crosses_nested_sites() {
     let engine = engine_with_exec();
-    agree_with(&engine, r#"let n = 0; for i in 0..5 { exec { exec { if i == 3 { break; } } n += 1; } } n"#, |_| {}, true);
-    agree_with(&engine, r#"let n = 0; for i in 0..5 { exec { exec { if i % 2 == 0 { continue; } } n += 1; } } n"#, |_| {}, true);
+    for source in [
+        r#"let n = 0; for i in 0..5 { exec { exec { if i == 3 { break; } } n += 1; } } n"#,
+        r#"let n = 0; for i in 0..5 { exec { exec { if i % 2 == 0 { continue; } } n += 1; } } n"#,
+        r#"let r = loop { exec { exec { break 42; } } }; r"#,
+    ] {
+        agree_with(&engine, source, |_| {}, true);
+    }
 }
 
-/// A custom syntax whose handler itself fails with a `break`, `continue` or
-/// `return` pseudo-error, with no such statement anywhere in its inputs.
+/// Handler-generated loop control propagates if no input needs a trap, while
+/// a handler-generated return still works as before.
 #[test]
-fn handler_raising_a_pseudo_error_is_trapped() {
+fn handler_raising_a_pseudo_error_without_loop_control() {
     use rhai::{EvalAltResult, Position};
 
     let mut engine = corpus::engine();
@@ -325,8 +350,15 @@ fn handler_raising_a_pseudo_error_is_trapped() {
         })
         .unwrap();
 
-    agree_with(&engine, r#"let r = loop { stop 7 }; r"#, |_| {}, true);
-    agree_with(&engine, r#"let n = 0; for i in 0..5 { if i == 2 { skip } n += 1; } n"#, |_| {}, true);
+    // Unlike the walker, the VM propagates these without an input needing a trap.
+    for (source, is_break) in [(r#"loop { stop 7 }"#, true), (r#"for i in 0..5 { skip }"#, false)] {
+        let ast = engine.compile(source).expect("must compile");
+        let program = Compiler::new().compile(&ast);
+        let artifact = program.write().expect("must be writable");
+        let loaded = Program::read(&artifact).expect("must load");
+        let error = Vm::new(&engine).eval_with_scope(&mut Scope::new(), &loaded).expect_err("loop control must propagate");
+        assert!(matches!(*error, EvalAltResult::LoopBreak(kind, ..) if kind == is_break), "{error:?}");
+    }
     #[cfg(not(feature = "no_function"))]
     agree_with(&engine, r#"fn f() { for i in 0..5 { if i == 2 { leave i * 3 } } 0 } f()"#, |_| {}, true);
 }
@@ -385,5 +417,12 @@ fn custom_type_states_stay_apart() {
         |_context, _inputs, state| Ok(Dynamic::from(state.clone_cast::<Tag>().0)),
     );
 
-    agree_with(&engine, r#"let a = tag 1; let b = tag 2; a * 10 + b"#, |_| {}, true);
+    let ast = engine.compile(r#"let a = tag 1; let b = tag 2; a * 10 + b"#).expect("must compile");
+    let program = Compiler::new().compile(&ast);
+    assert_eq!(program.residual_count(), 0);
+    assert!(matches!(program.write(), Err(rhai::grain::WriteError::UnserializableConstant { .. })));
+    let walked = engine.eval_ast::<INT>(&ast).expect("walker must run");
+    let value = Vm::new(&engine).eval_with_scope(&mut Scope::new(), &program).expect("VM must run");
+    assert_eq!(walked, 12);
+    assert_eq!(value.cast::<INT>(), walked);
 }

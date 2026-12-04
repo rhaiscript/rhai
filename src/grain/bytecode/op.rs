@@ -802,9 +802,9 @@ pub enum Op {
     ///
     /// If the handler fails with a `break` or `continue` pseudo-error (raised
     /// by an input via [`Op::BreakFlow`], or by the handler itself) and the
-    /// site has an `on_loop_flow` address, that address is jumped to with two
-    /// values pushed: the break value (`()` for `continue`), then a `bool`
-    /// that is `true` for `break` and `false` for `continue`.
+    /// site has an `on_loop_flow` trap, it is entered with two values pushed:
+    /// the break value (`()` for `continue`), then a `bool` that is `true`
+    /// for `break` and `false` for `continue`.
     CustomSyntax(u32),
 
     /// Arm a handler covering the instructions up to the matching
@@ -930,9 +930,9 @@ pub enum Op {
     /// [`Op::CustomSyntax`]) cannot jump to a loop, or return, on the far side
     /// of its boundary, so it raises the pseudo-error for the op that runs the
     /// chunk to deal with. That op traps `LoopBreak` when a loop in its own
-    /// frame encloses it, jumping to a stub that carries on as the `break` or
-    /// `continue` would have. Everything else propagates unchanged, to the
-    /// function that returns.
+    /// frame encloses it and an input contains explicit loop control, jumping
+    /// to a stub that carries on as the `break` or `continue` would have.
+    /// Everything else propagates unchanged, to the function that returns.
     BreakFlow(Flow),
 
     /// End the chunk, yielding the top of the operand stack, or unit if empty.

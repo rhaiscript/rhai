@@ -165,7 +165,7 @@ impl Compiler {
                         )
                     })
                     .collect(),
-                on_loop_flow: site.on_loop_flow.map(|target| offsets[target as usize]),
+                on_loop_flow: site.on_loop_flow,
             })
             .collect();
         #[cfg(feature = "no_custom_syntax")]
@@ -1518,7 +1518,7 @@ impl Lowering {
                     return Lowered::Empty;
                 }
 
-                if !self.leave_loop(is_break, value.as_deref(), false) {
+                if !self.leave_loop(is_break, value.as_deref(), false, None) {
                     return Lowered::Defeated;
                 }
 
@@ -2470,7 +2470,13 @@ impl Lowering {
     /// (`on_stack`) when the jump is a trapped pseudo-error.
     ///
     /// Returns false if the slot model gave up.
-    fn leave_loop(&mut self, is_break: bool, value: Option<&Expr>, on_stack: bool) -> bool {
+    fn leave_loop(
+        &mut self,
+        is_break: bool,
+        value: Option<&Expr>,
+        on_stack: bool,
+        pop_surplus: Option<usize>,
+    ) -> bool {
         let active = self.loops.last().expect("a loop encloses the jump");
         let continue_target = active.continue_target;
         let loop_iters = active.iters;
@@ -2478,7 +2484,7 @@ impl Lowering {
         let owns_iterator = active.owns_iterator;
         let has_break_value = active.has_break_value;
         let (break_depth, continue_depth) = (active.break_depth, active.continue_depth);
-        let pop_surplus = self.stack_surplus - active.stack_surplus;
+        let pop_surplus = pop_surplus.unwrap_or(self.stack_surplus - active.stack_surplus);
 
         // A jump out of a loop skips whatever the straight-line path
         // would have cleaned up. The nesting is lexical, so how many
@@ -2490,8 +2496,6 @@ impl Lowering {
         if is_break {
             // If there is a break value, it must first be rotated beyond
             // any switch subjects still on the stack.
-            //
-            // `Op::Rotate` can only handle up to 255 slots.
             let Ok(stack_surplus) = u8::try_from(pop_surplus) else {
                 return false;
             };
@@ -2508,7 +2512,7 @@ impl Lowering {
                 }
                 None => {}
             }
-            for _ in 0..stack_surplus {
+            for _ in 0..pop_surplus {
                 self.emit(Op::Pop);
             }
 
@@ -2612,11 +2616,9 @@ impl Lowering {
     /// [`Op::BreakFlow`] instead. `return` propagates out of the site like any
     /// error, to the function (or program) that returns it.
     ///
-    /// Inside a loop, the site also gets a _trap stub_, which the VM jumps to
-    /// when the handler fails with a `break` or `continue`, whether an input
-    /// raised it or the handler did. The stub is `JumpIfTrue` on the flag the VM
-    /// pushes, then the same exit code a `break` or `continue` statement would
-    /// have emitted.
+    /// Inside a loop, a site with `break` or `continue` in an input gets a
+    /// _trap stub_. The VM jumps to it on a loop-control pseudo-error; it
+    /// dispatches on the flag the VM pushes and exits the loop.
     ///
     #[cfg(not(feature = "no_custom_syntax"))]
     fn custom_syntax(&mut self, custom: &crate::ast::CustomExpr, pos: Position) -> bool {
@@ -2668,30 +2670,32 @@ impl Lowering {
         self.emit_at(Op::CustomSyntax(site as u32), pos);
         self.caps.insert(Caps::CUSTOM_SYNTAX);
 
-        // The handler or an input can fail with a `break` or `continue` meant
-        // for a loop around the site. The VM traps it and jumps to a stub that
-        // gets the break value and an `is_break` flag on the stack; the normal
-        // path skips the stub.
-        //
-        // Without a loop around the site, nothing is emitted and the
-        // pseudo-error propagates unchanged. A `return` always propagates
-        // unchanged.
-        if !self.loops.is_empty() {
+        // Only inputs with explicit loop control need a trap. A handler's own
+        // loop-control pseudo-error is not trapped at a site without one.
+        if !self.loops.is_empty()
+            && custom.inputs.iter().any(|input| {
+                !input.walk(&mut Vec::new(), &mut |path| {
+                    !matches!(path.last(), Some(ASTNode::Stmt(Stmt::BreakLoop(..))))
+                })
+            })
+        {
             let skip = self.emit_jump();
-            let stub = self.here();
+            let pop_surplus =
+                u32::try_from(self.stack_surplus - self.loops.last().unwrap().stack_surplus)
+                    .expect("stack surplus is bounded");
             let jump_to_break = self.code.len();
             self.emit(Op::JumpIfTrue { target: u32::MAX });
             // `continue`: drop the value.
             self.emit(Op::Pop);
-            if !self.leave_loop(false, None, true) {
+            if !self.leave_loop(false, None, true, Some(0)) {
                 return false;
             }
             self.patch_here(jump_to_break);
-            if !self.leave_loop(true, None, true) {
+            if !self.leave_loop(true, None, true, Some(0)) {
                 return false;
             }
             self.patch_here(skip);
-            self.custom_syntax[site].on_loop_flow = Some(stub);
+            self.custom_syntax[site].on_loop_flow = Some(pop_surplus);
         }
 
         true
@@ -2896,9 +2900,6 @@ fn declaration_order(def: &ScriptFuncDef) -> (&str, usize, Option<&str>) {
 
 /// Check whether a statement block or statement contains a `break` with an
 /// expression value targeting this loop level (stopping at nested loops).
-///
-/// A custom syntax counts too: its handler can fail with a `break` carrying a
-/// value that no statement spells out.
 fn has_break_value(stmt: &Stmt) -> bool {
     let mut has_value = false;
     let mut path = Vec::new();
@@ -2907,15 +2908,18 @@ fn has_break_value(stmt: &Stmt) -> bool {
         Some(ASTNode::Stmt(Stmt::BreakLoop(Some(..), flags, ..)))
             if flags.contains(ASTFlags::BREAK) =>
         {
-            has_value = true;
-            false
+            if !path.iter().any(|node| {
+                matches!(
+                    node,
+                    ASTNode::Stmt(Stmt::For(..) | Stmt::While(..) | Stmt::Do(..))
+                )
+            }) {
+                has_value = true;
+                false
+            } else {
+                true
+            }
         }
-        #[cfg(not(feature = "no_custom_syntax"))]
-        Some(ASTNode::Expr(Expr::Custom(..))) => {
-            has_value = true;
-            false
-        }
-        Some(ASTNode::Stmt(Stmt::For(..) | Stmt::While(..) | Stmt::Do(..))) => false,
         _ => true,
     });
 
@@ -2927,6 +2931,49 @@ fn has_break_value(stmt: &Stmt) -> bool {
 mod tests {
     use super::*;
     use crate::grain::bytecode::StepFlags;
+
+    #[test]
+    #[cfg(not(feature = "no_custom_syntax"))]
+    fn custom_syntax_traps_only_inputs_with_loop_control() {
+        let mut engine = crate::Engine::new();
+        engine
+            .register_custom_syntax(["exec", "$block$"], false, |context, inputs| {
+                context.eval_expression_tree(&inputs[0])
+            })
+            .unwrap();
+
+        for (source, traps) in [
+            ("for i in 0..2 { exec { i + 1 }; }", vec![false]),
+            (
+                "for i in 0..2 { exec { exec { i + 1 } }; }",
+                vec![false, false],
+            ),
+            (
+                "for i in 0..2 { exec { if i == 1 { break; } }; }",
+                vec![true],
+            ),
+            (
+                "for i in 0..2 { exec { exec { if i == 1 { continue; } } }; }",
+                vec![false, true],
+            ),
+            (
+                "exec { for i in 0..2 { exec { break; } } }",
+                vec![true, false],
+            ),
+        ] {
+            let ast = engine.compile(source).unwrap();
+            let program = Compiler::new().compile(&ast);
+            assert_eq!(program.residual_count(), 0, "{source}");
+            let artifact = program.write().unwrap();
+            let loaded = Program::read(&artifact).unwrap();
+            let actual: Vec<_> = loaded
+                .custom_syntax()
+                .iter()
+                .map(|site| site.on_loop_flow.is_some())
+                .collect();
+            assert_eq!(actual, traps, "{source}");
+        }
+    }
 
     /// Lowering order fixes every address inside a function, so it has to come
     /// from the source rather than from a hash map.

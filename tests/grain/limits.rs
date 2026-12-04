@@ -78,7 +78,7 @@ fn chain_mutations_check_root_map_size() {
                     assert!(matches!(*result.unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)), "{source}, grain={grain}");
                     assert_eq!(hits.load(Ordering::SeqCst), 1, "{source}, grain={grain}");
                 } else {
-                    result.unwrap();
+                    let _ = result.unwrap();
                     assert_eq!(hits.load(Ordering::SeqCst), 2, "{source}, grain={grain}");
                 }
             }

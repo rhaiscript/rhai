@@ -327,7 +327,7 @@ fn starts_at(starts: &[u64], at: usize) -> bool {
 }
 
 /// Every offset `op` can jump to, onto `out`.
-fn jump_targets(op: &Op, pools: &Pools, out: &mut Vec<u32>) {
+fn jump_targets(op: &Op, pools: &Pools, at: u32, out: &mut Vec<u32>) {
     match *op {
         Op::Jump(target)
         | Op::JumpIfFalse { target }
@@ -336,12 +336,13 @@ fn jump_targets(op: &Op, pools: &Pools, out: &mut Vec<u32>) {
         | Op::PushHandler { target, .. }
         | Op::IterNext { exit: target, .. } => out.push(target),
         Op::CustomSyntax(index) => {
-            if let Some(target) = pools
+            if pools
                 .custom_syntax
                 .get(index as usize)
                 .and_then(|site| site.on_loop_flow)
+                .is_some()
             {
-                out.push(target);
+                out.push(at + 8);
             }
         }
         Op::Switch(index) => {
@@ -389,7 +390,8 @@ fn verify_chunk(
     let mut at = entry;
     while at < end {
         let op = code::decode(code, at).ok_or(VerifyError::Undecodable { at })?;
-        jump_targets(&op, pools, &mut targets);
+        let at32 = u32::try_from(at).expect("code size is bounded");
+        jump_targets(&op, pools, at32, &mut targets);
         at += code::width(code, at).ok_or(VerifyError::Undecodable { at })?;
     }
     targets.sort_unstable();
@@ -541,15 +543,15 @@ fn verify_chunk(
             // value and the flag pushed, and nothing else changed: the error
             // is raised before the instruction pops or pushes anything.
             Op::CustomSyntax(index) => {
-                if let Some(target) = pools
+                if let Some(surplus) = pools
                     .custom_syntax
                     .get(index as usize)
                     .and_then(|site| site.on_loop_flow)
                 {
                     go(
-                        target,
+                        u32::try_from(next + 5).expect("code size is bounded"),
                         State {
-                            operands: depth + 2,
+                            operands: depth.saturating_sub(surplus as usize) + 2,
                             iters: state.iters,
                             handlers: state.handlers,
                         },
