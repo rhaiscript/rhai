@@ -4,7 +4,7 @@ use super::{ASTFlags, ASTNode, Stmt, StmtBlock};
 use crate::engine::KEYWORD_FN_PTR;
 use crate::eval::GlobalRuntimeState;
 use crate::func::FnCallHashes;
-use crate::types::{dynamic::Union, Ident, Token};
+use crate::types::{dynamic::Union, fn_ptr::FnPtrType, Ident, Token};
 use crate::{
     calc_fn_hash, Dynamic, FnArgsVec, FnPtr, Identifier, ImmutableString, Position, StaticVec,
     ThinVec, INT,
@@ -484,6 +484,10 @@ impl Expr {
             #[cfg(not(feature = "no_object"))]
             Union::Map(m, ..) => Self::DynamicConstant(Box::new((*m).into()), pos),
 
+            // Closures and native function pointers cannot be rebuilt from their names.
+            Union::FnPtr(ref f, ..) if !matches!(f.typ, FnPtrType::Normal) => {
+                Self::DynamicConstant(value.into(), pos)
+            }
             Union::FnPtr(f, ..) if !f.is_curried() => Self::FnCall(
                 FnCallExpr {
                     #[cfg(not(feature = "no_module"))]
