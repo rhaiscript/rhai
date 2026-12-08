@@ -31,6 +31,7 @@ Bug fixes
 * Operations performed inside a closure called back from a native function (e.g. a closure passed to `map`, `filter` or `sort`) now count towards `max_operations` and the count reported to `Engine::on_progress`. Previously they were counted on a copy of the state and lost, so such a script could run far past the limit (thanks [`@batcoun7ry`](https://github.com/batcoun7ry) and Claude [`#1226`](https://github.com/rhaiscript/rhai/issues/1226)).
 * A `switch` on a constant array or object map with several conditional cases for the same value no longer picks the wrong case when optimized (thanks [`@bardrop`](https://github.com/bardrop) [`#1232`](https://github.com/rhaiscript/rhai/pull/1232)).
 * `a ?? b` no longer returns `false` instead of `()` when both sides are `()` after optimization (e.g. two missing properties of a constant object map).
+* A `while` condition that is optimized to `()` (e.g. a missing property of a constant object map) now raises a type error, as without optimization, instead of running as an endless `loop`.
 
 Enhancements
 ------------
