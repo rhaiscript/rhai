@@ -314,3 +314,37 @@ fn test_optimizer_switch_conditions() {
         }
     }
 }
+
+#[test]
+fn test_optimizer_interpolated_string() {
+    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+        let mut engine = Engine::new();
+        engine.set_optimization_level(level);
+
+        // Values other than strings are printed with `to_string`, also when they are constants
+        #[cfg(not(feature = "no_index"))]
+        {
+            assert_eq!(engine.eval::<String>("`${[1, 'c']}`").unwrap(), "[1, c]", "{level:?}");
+            assert_eq!(engine.eval::<String>("const x = [1, 'c']; `${x}`").unwrap(), "[1, c]", "{level:?}");
+        }
+        #[cfg(not(feature = "no_object"))]
+        assert_eq!(engine.eval::<String>("`${#{a: 'c'}}`").unwrap(), r#"#{"a": c}"#, "{level:?}");
+
+        // `to_string` can be overridden
+        engine.register_fn("to_string", |x: INT| format!("<{x}>"));
+        engine.register_fn("to_string", |_: ()| "unit".to_string());
+
+        assert_eq!(engine.eval::<String>("`${42}`").unwrap(), "<42>", "{level:?}");
+        assert_eq!(engine.eval::<String>("const x = 42; const s = `${x}`; s").unwrap(), "<42>", "{level:?}");
+        assert_eq!(engine.eval::<String>("`a${()}b`").unwrap(), "aunitb", "{level:?}");
+        #[cfg(not(feature = "no_object"))]
+        assert_eq!(engine.eval::<String>("let m = #{a: `${42}`}; m.a").unwrap(), "<42>", "{level:?}");
+
+        // Strings alone are still joined into one string
+        let ast = engine.compile(r#"`a${"b"}c`"#).unwrap();
+        assert_eq!(engine.eval_ast::<String>(&ast).unwrap(), "abc", "{level:?}");
+        if level != OptimizationLevel::None {
+            assert!(!format!("{ast:?}").contains("InterpolatedString"), "{level:?}: {ast:?}");
+        }
+    }
+}
