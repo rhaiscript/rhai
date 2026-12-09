@@ -30,6 +30,7 @@ Bug fixes
 * The optimizer no longer drops the value of a `try` block, nor returns a previous value when a block ends with `{}` or with `return;` after a loop or `try` statement (thanks [`@bardrop`](https://github.com/bardrop) [`#1225`](https://github.com/rhaiscript/rhai/pull/1225)).
 * Operations performed inside a closure called back from a native function (e.g. a closure passed to `map`, `filter` or `sort`) now count towards `max_operations` and the count reported to `Engine::on_progress`. Previously they were counted on a copy of the state and lost, so such a script could run far past the limit (thanks [`@batcoun7ry`](https://github.com/batcoun7ry) and Claude [`#1226`](https://github.com/rhaiscript/rhai/issues/1226)).
 * A `switch` on a constant array or object map with several conditional cases for the same value no longer picks the wrong case when optimized (thanks [`@bardrop`](https://github.com/bardrop) [`#1232`](https://github.com/rhaiscript/rhai/pull/1232)).
+* `to_int` on a floating-point number now returns an overflow error for `2.0 ** 63` and for NaN, instead of the largest integer and zero respectively. It now checks the integer part, so under `only_i32` numbers such as `2147483647.9` and `-2147483648.9` convert instead of returning an overflow error.
 
 Enhancements
 ------------
