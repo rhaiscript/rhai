@@ -12,10 +12,11 @@ use crate::engine::{
 use crate::eval::{Caches, GlobalRuntimeState};
 use crate::func::builtin::get_builtin_binary_op_fn;
 use crate::func::calc_switch_value_hash;
+use crate::packages::string_basic::FUNC_TO_STRING;
 use crate::types::Token;
 use crate::{
     calc_fn_hash, calc_fn_hash_full, Dynamic, Engine, FnArgsVec, FnPtr, ImmutableString, Position,
-    Scope, StaticVec, AST,
+    Scope, StaticVec, AST, INT,
 };
 #[cfg(feature = "no_std")]
 use std::prelude::v1::*;
@@ -1139,7 +1140,24 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
         }
         // `... ${ ... } ...`
         Expr::InterpolatedString(x, ..) => {
-            x.iter_mut().for_each(|expr| optimize_expr(expr, state, false));
+            x.iter_mut().for_each(|expr| {
+                optimize_expr(expr, state, false);
+
+                // Turn characters and integers into strings, unless `to_string` is overridden
+                let (text, typ) = match expr {
+                    Expr::CharConstant(c, ..) => (c.to_string(), TypeId::of::<char>()),
+                    Expr::IntegerConstant(n, ..) => (n.to_string(), TypeId::of::<INT>()),
+                    _ => return,
+                };
+                let hash = calc_fn_hash(None, FUNC_TO_STRING, 1);
+
+                if !state.engine.has_native_fn_override(hash, [typ])
+                    && !state.engine.has_native_fn_override(hash, [TypeId::of::<Dynamic>()])
+                {
+                    *expr = Expr::StringConstant(text.into(), expr.position());
+                    state.set_dirty();
+                }
+            });
 
             let mut n = 0;
 
@@ -1147,8 +1165,6 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             while n < x.len() - 1 {
                 match (x[n].take(),x[n+1].take()) {
                     (Expr::StringConstant(mut s1, pos), Expr::StringConstant(s2, ..)) => { s1 += s2; x[n] = Expr::StringConstant(s1, pos); x.remove(n+1); state.set_dirty(); }
-                    (expr1, Expr::Unit(..)) => { x[n] = expr1; x.remove(n+1); state.set_dirty(); }
-                    (Expr::Unit(..), expr2) => { x[n+1] = expr2; x.remove(n); state.set_dirty(); }
                     (expr1, Expr::StringConstant(s, ..)) if s.is_empty() => { x[n] = expr1; x.remove(n+1); state.set_dirty(); }
                     (Expr::StringConstant(s, ..), expr2) if s.is_empty()=> { x[n+1] = expr2; x.remove(n); state.set_dirty(); }
                     (expr1, expr2) => { x[n] = expr1; x[n+1] = expr2; n += 1; }
