@@ -684,8 +684,8 @@ impl Expr {
             | Self::StringConstant(..)
             | Self::Unit(..) => true,
 
-            // Other values in an interpolated string are printed with `to_string` at runtime,
-            // which may be overridden. The optimizer turns them into strings when it is not.
+            // Only strings: other values are printed with `to_string`, which may be overridden.
+            // The optimizer checks for that and turns characters and integers into strings first.
             Self::InterpolatedString(x, ..) => {
                 x.iter().all(|e| matches!(e, Self::StringConstant(..)))
             }
