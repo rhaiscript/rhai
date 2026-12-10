@@ -330,21 +330,30 @@ fn test_optimizer_interpolated_string() {
         #[cfg(not(feature = "no_object"))]
         assert_eq!(engine.eval::<String>("`${#{a: 'c'}}`").unwrap(), r#"#{"a": c}"#, "{level:?}");
 
+        // Strings, characters and integers are joined into one string
+        let ast = engine.compile(r#"const KEY = "Hello"; const SEP = '_'; const NUM = -42; let x = `${KEY}${SEP}${NUM}`; x"#).unwrap();
+        assert_eq!(engine.eval_ast::<String>(&ast).unwrap(), "Hello_-42", "{level:?}");
+        if level != OptimizationLevel::None {
+            assert!(!format!("{ast:?}").contains("InterpolatedString"), "{level:?}: {ast:?}");
+        }
+
         // `to_string` can be overridden
         engine.register_fn("to_string", |x: INT| format!("<{x}>"));
+        engine.register_fn("to_string", |x: char| format!("'{x}'"));
         engine.register_fn("to_string", |_: ()| "unit".to_string());
 
         assert_eq!(engine.eval::<String>("`${42}`").unwrap(), "<42>", "{level:?}");
+        assert_eq!(engine.eval::<String>("`${'x'}`").unwrap(), "'x'", "{level:?}");
         assert_eq!(engine.eval::<String>("const x = 42; const s = `${x}`; s").unwrap(), "<42>", "{level:?}");
         assert_eq!(engine.eval::<String>("`a${()}b`").unwrap(), "aunitb", "{level:?}");
         #[cfg(not(feature = "no_object"))]
         assert_eq!(engine.eval::<String>("let m = #{a: `${42}`}; m.a").unwrap(), "<42>", "{level:?}");
 
-        // Strings alone are still joined into one string
-        let ast = engine.compile(r#"`a${"b"}c`"#).unwrap();
-        assert_eq!(engine.eval_ast::<String>(&ast).unwrap(), "abc", "{level:?}");
-        if level != OptimizationLevel::None {
-            assert!(!format!("{ast:?}").contains("InterpolatedString"), "{level:?}: {ast:?}");
-        }
+        // ... also for all types at once
+        let mut engine = Engine::new();
+        engine.set_optimization_level(level);
+        engine.register_fn("to_string", |x: rhai::Dynamic| format!("<{x}>"));
+
+        assert_eq!(engine.eval::<String>("`${42}`").unwrap(), "<42>", "{level:?}");
     }
 }
