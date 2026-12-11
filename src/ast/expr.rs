@@ -684,7 +684,13 @@ impl Expr {
             | Self::StringConstant(..)
             | Self::Unit(..) => true,
 
-            Self::InterpolatedString(x, ..) | Self::Array(x, ..) => x.iter().all(Self::is_constant),
+            // Only strings: other values are printed with `to_string`, which may be overridden.
+            // The optimizer checks for that and turns characters and integers into strings first.
+            Self::InterpolatedString(x, ..) => {
+                x.iter().all(|e| matches!(e, Self::StringConstant(..)))
+            }
+
+            Self::Array(x, ..) => x.iter().all(Self::is_constant),
 
             Self::Map(x, ..) => x.0.iter().map(|(.., expr)| expr).all(Self::is_constant),
 
@@ -706,9 +712,7 @@ impl Expr {
                 }
                 !value.is_fnptr()
             }
-            Self::Array(items, ..) | Self::InterpolatedString(items, ..) => {
-                items.iter().all(Self::is_template_constant)
-            }
+            Self::Array(items, ..) => items.iter().all(Self::is_template_constant),
             Self::Map(entries, ..) => entries
                 .0
                 .iter()
