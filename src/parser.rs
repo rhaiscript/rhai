@@ -39,6 +39,12 @@ type FnLib = StraightHashMap<Shared<ScriptFuncDef>>;
 /// Invalid variable name that acts as a search barrier in a [`Scope`].
 const SCOPE_SEARCH_BARRIER_MARKER: &str = "$ BARRIER $";
 
+#[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+fn global_folding_counter_base() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    ahash::RandomState::new().build_hasher().finish() & (u64::MAX >> 1)
+}
+
 impl PERR {
     /// Make a [`ParseError`] using the current type and position.
     #[cold]
@@ -62,6 +68,39 @@ pub struct ParseState<'a, 't, 'f> {
     pub expr_filter: fn(&Token) -> bool,
     /// External [scope][Scope] with constants.
     pub external_constants: Option<&'a Scope<'a>>,
+    /// Script-global constants visible to the function currently being parsed.
+    #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+    pub(crate) function_global_constants: Vec<ImmutableString>,
+    /// Number of preceding top-level variable declarations.
+    #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+    pub(crate) global_declarations: usize,
+    /// Per-script base for closure identities.
+    #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+    pub(crate) global_counter_base: u64,
+    /// Number of bindings in the global frame at the current statement.
+    #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+    pub(crate) global_frame_len: usize,
+    /// Outer local names that cannot be captured as script globals.
+    #[cfg(all(
+        not(feature = "no_function"),
+        not(feature = "no_optimize"),
+        not(feature = "no_closure")
+    ))]
+    pub(crate) outer_locals: Vec<ImmutableString>,
+    /// Closures created in this scope and its nested closures.
+    #[cfg(all(
+        not(feature = "no_function"),
+        not(feature = "no_optimize"),
+        not(feature = "no_closure")
+    ))]
+    pub(crate) nested_closures: Vec<u64>,
+    /// Whether this scope may acquire bindings dynamically.
+    #[cfg(all(
+        not(feature = "no_function"),
+        not(feature = "no_optimize"),
+        not(feature = "no_closure")
+    ))]
+    pub(crate) dynamic_scope: bool,
     /// Global runtime state.
     pub global: Option<Box<GlobalRuntimeState>>,
     /// Encapsulates a local stack with variable names to simulate an actual runtime scope.
@@ -115,6 +154,43 @@ impl fmt::Debug for ParseState<'_, '_, '_> {
 }
 
 impl<'a, 't, 'f> ParseState<'a, 't, 'f> {
+    #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+    fn is_visible_function_global(&self, name: &str) -> bool {
+        if !self.function_global_constants.iter().any(|n| n == name) {
+            return false;
+        }
+        let (index, hit_barrier) = self.find_var(name);
+        !hit_barrier && (index == 0 || self.stack.len() - index < self.global_frame_len)
+    }
+
+    #[cfg(all(
+        not(feature = "no_function"),
+        not(feature = "no_optimize"),
+        not(feature = "no_closure")
+    ))]
+    fn is_potential_global_capture(&self, name: &str) -> bool {
+        let (index, hit_barrier) = self.find_var(name);
+        !self.dynamic_scope
+            && !hit_barrier
+            && !self.outer_locals.iter().any(|local| local == name)
+            && (index == 0 || self.stack.len() - index < self.global_frame_len)
+    }
+
+    #[cfg(all(
+        not(feature = "no_function"),
+        not(feature = "no_optimize"),
+        not(feature = "no_closure")
+    ))]
+    fn finish_closures(&mut self) {
+        if self.dynamic_scope {
+            for hash in &self.nested_closures {
+                if let Some(def) = self.lib.get_mut(hash) {
+                    crate::func::shared_make_mut(def).potential_global_captures = Box::default();
+                }
+            }
+        }
+    }
+
     /// Insertion position before the token just read with `peek` or `next`.
     #[inline]
     fn insertion_position(&self) -> Position {
@@ -163,6 +239,32 @@ impl<'a, 't, 'f> ParseState<'a, 't, 'f> {
             external_vars: ThinVec::new(),
             allow_capture: true,
             external_constants,
+            #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+            function_global_constants: Vec::new(),
+            #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+            global_declarations: 0,
+            #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+            global_counter_base: 0,
+            #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+            global_frame_len: 0,
+            #[cfg(all(
+                not(feature = "no_function"),
+                not(feature = "no_optimize"),
+                not(feature = "no_closure")
+            ))]
+            outer_locals: Vec::new(),
+            #[cfg(all(
+                not(feature = "no_function"),
+                not(feature = "no_optimize"),
+                not(feature = "no_closure")
+            ))]
+            nested_closures: Vec::new(),
+            #[cfg(all(
+                not(feature = "no_function"),
+                not(feature = "no_optimize"),
+                not(feature = "no_closure")
+            ))]
+            dynamic_scope: false,
             global: None,
             stack: Scope::new(),
             frame_pointer: 0,
@@ -624,6 +726,15 @@ impl Engine {
         let is_eval = namespace.is_empty() && id == crate::engine::KEYWORD_EVAL;
         #[cfg(feature = "no_module")]
         let is_eval = id == crate::engine::KEYWORD_EVAL;
+
+        #[cfg(all(
+            not(feature = "no_function"),
+            not(feature = "no_optimize"),
+            not(feature = "no_closure")
+        ))]
+        if is_eval {
+            state.dynamic_scope = true;
+        }
 
         if is_eval && settings.has_flag(ParseSettingFlags::DISALLOW_STATEMENTS_IN_BLOCKS) {
             return Err(LexError::ImproperSymbol(
@@ -1615,6 +1726,23 @@ impl Engine {
                             && !state
                                 .external_constants
                                 .map_or(false, |scope| scope.contains(&s))
+                            && {
+                                #[cfg(all(
+                                    not(feature = "no_function"),
+                                    not(feature = "no_optimize")
+                                ))]
+                                {
+                                    !self.fold_global_constants()
+                                        || !state
+                                            .function_global_constants
+                                            .iter()
+                                            .any(|name| name == &*s)
+                                }
+                                #[cfg(any(feature = "no_function", feature = "no_optimize"))]
+                                {
+                                    true
+                                }
+                            }
                         {
                             return Err(
                                 PERR::VariableUndefined(s.to_string()).into_err(settings.pos)
@@ -2521,6 +2649,14 @@ impl Engine {
 
         // Adjust the variables stack
         if syntax.scope_may_be_changed {
+            #[cfg(all(
+                not(feature = "no_function"),
+                not(feature = "no_optimize"),
+                not(feature = "no_closure")
+            ))]
+            {
+                state.dynamic_scope = true;
+            }
             // Add a barrier variable to the stack so earlier variables will not be matched.
             // Variable searches stop at the first barrier.
             state.stack.push_constant_dynamic(
@@ -3397,6 +3533,12 @@ impl Engine {
                         Err(PERR::TooManyFunctions.into_err(pos))
                     }
                     (Token::Fn, pos) => {
+                        #[cfg(not(feature = "no_optimize"))]
+                        let function_globals = state.function_global_constants.clone();
+                        #[cfg(not(feature = "no_optimize"))]
+                        let folding_context =
+                            (state.global_declarations, state.global_counter_base);
+
                         // Build new parse state
                         let new_state = &mut ParseState::new(
                             state.external_constants,
@@ -3404,6 +3546,13 @@ impl Engine {
                             state.tokenizer_control.clone(),
                             state.lib,
                         );
+
+                        #[cfg(not(feature = "no_optimize"))]
+                        {
+                            new_state.function_global_constants = function_globals;
+                            new_state.global_declarations = folding_context.0;
+                            new_state.global_counter_base = folding_context.1;
+                        }
 
                         #[cfg(not(feature = "no_module"))]
                         {
@@ -3440,6 +3589,9 @@ impl Engine {
                             #[cfg(feature = "metadata")]
                             comments,
                         )?;
+
+                        #[cfg(all(not(feature = "no_optimize"), not(feature = "no_closure")))]
+                        new_state.finish_closures();
 
                         let hash = calc_fn_hash(None, &f.name, f.params.len());
 
@@ -3774,6 +3926,10 @@ impl Engine {
             this_type,
             params,
             body: ScriptFuncPayload::Statements(body),
+            #[cfg(not(feature = "no_optimize"))]
+            global_declarations: state.global_declarations,
+            #[cfg(all(not(feature = "no_optimize"), not(feature = "no_closure")))]
+            potential_global_captures: Box::default(),
             #[cfg(feature = "metadata")]
             comments: comments.into_iter().collect(),
         })
@@ -3859,12 +4015,47 @@ impl Engine {
     ) -> ParseResult<Expr> {
         // Build new parse state
 
+        #[cfg(not(feature = "no_optimize"))]
+        let folding_context = (
+            state
+                .function_global_constants
+                .iter()
+                .filter(|name| state.is_visible_function_global(name))
+                .cloned()
+                .collect::<Vec<_>>(),
+            state.global_declarations,
+            state.global_counter_base,
+        );
+        #[cfg(all(not(feature = "no_optimize"), not(feature = "no_closure")))]
+        let (outer_locals, dynamic_scope) = {
+            let mut locals = state.outer_locals.clone();
+            locals.extend(
+                state
+                    .stack
+                    .iter_inner()
+                    .skip(state.global_frame_len)
+                    .map(|(name, ..)| self.get_interned_string(name)),
+            );
+            (locals, state.dynamic_scope)
+        };
         let new_state = &mut ParseState::new(
             state.external_constants,
             state.input,
             state.tokenizer_control.clone(),
             state.lib,
         );
+
+        #[cfg(not(feature = "no_optimize"))]
+        {
+            new_state.function_global_constants = folding_context.0;
+            new_state.global_declarations = folding_context.1;
+            new_state.global_counter_base = folding_context.2;
+        }
+        #[cfg(all(not(feature = "no_optimize"), not(feature = "no_closure")))]
+        {
+            new_state.outer_locals = outer_locals;
+            new_state.dynamic_scope = dynamic_scope;
+        }
 
         #[cfg(not(feature = "no_module"))]
         {
@@ -3970,12 +4161,40 @@ impl Engine {
             ThinVec::<Ident>::new(),
         );
 
+        #[cfg(all(not(feature = "no_optimize"), not(feature = "no_closure")))]
+        {
+            new_state.finish_closures();
+            state
+                .nested_closures
+                .extend(std::mem::take(&mut new_state.nested_closures));
+        }
+
         let _ = new_state; // Make sure it doesn't leak into code below
 
         params.append(&mut params_list);
 
+        #[cfg(all(not(feature = "no_optimize"), not(feature = "no_closure")))]
+        let potential_global_captures: Box<[ImmutableString]> = _externals
+            .iter()
+            .filter(|Ident { name, .. }| state.is_potential_global_capture(name))
+            .map(|Ident { name, .. }| name.clone())
+            .collect();
+
         // Create unique function name by hashing the script body plus the parameters.
         let hash = crate::func::calc_closure_hash(params.iter().map(|s| s.as_str()), &body);
+        #[cfg(not(feature = "no_optimize"))]
+        let hash = if state.global_counter_base != 0 {
+            use std::hash::Hasher;
+            let hasher = &mut crate::func::hashing::get_hasher();
+            hash.hash(hasher);
+            state.global_counter_base.hash(hasher);
+            state.global_declarations.hash(hasher);
+            #[cfg(not(feature = "no_closure"))]
+            potential_global_captures.hash(hasher);
+            hasher.finish()
+        } else {
+            hash
+        };
         let fn_name = self.get_interned_string(make_anonymous_fn(hash));
 
         // Define the function
@@ -3986,6 +4205,10 @@ impl Engine {
             this_type: None,
             params,
             body: ScriptFuncPayload::Statements(body.into()),
+            #[cfg(not(feature = "no_optimize"))]
+            global_declarations: state.global_declarations,
+            #[cfg(all(not(feature = "no_optimize"), not(feature = "no_closure")))]
+            potential_global_captures,
             #[cfg(not(feature = "no_function"))]
             #[cfg(feature = "metadata")]
             comments: <_>::default(),
@@ -4018,6 +4241,17 @@ impl Engine {
                 && !state
                     .external_constants
                     .map_or(false, |scope| scope.contains(name))
+                && {
+                    #[cfg(not(feature = "no_optimize"))]
+                    {
+                        !self.fold_global_constants()
+                            || !state.function_global_constants.iter().any(|n| n == name)
+                    }
+                    #[cfg(feature = "no_optimize")]
+                    {
+                        true
+                    }
+                }
             {
                 // If the parent scope is not inside another capturing closure
                 // then we can conclude that the captured variable doesn't exist.
@@ -4028,7 +4262,8 @@ impl Engine {
 
         let hash_script = calc_fn_hash(None, &fn_def.name, fn_def.params.len());
         state.lib.insert(hash_script, fn_def);
-
+        #[cfg(all(not(feature = "no_optimize"), not(feature = "no_closure")))]
+        state.nested_closures.push(hash_script);
         #[cfg(not(feature = "no_closure"))]
         let expr = self.make_curry_from_externals(state, expr, _externals, settings.pos);
 
@@ -4090,6 +4325,7 @@ impl Engine {
         process_settings: impl FnOnce(&mut ParseSettings),
     ) -> ParseResult<(StmtBlockContainer, Vec<Shared<ScriptFuncDef>>)> {
         let mut statements = StmtBlockContainer::new_const();
+        let mut _has_declared_constants = false;
 
         let mut settings = ParseSettings {
             level: 0,
@@ -4102,14 +4338,54 @@ impl Engine {
         process_settings(&mut settings);
 
         while state.input.peek().unwrap().0 != Token::EOF {
+            #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+            {
+                state.global_frame_len = state.stack.len();
+            }
+            #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+            if _has_declared_constants && state.global_counter_base == 0 {
+                state.global_counter_base = global_folding_counter_base().max(1);
+            }
+            #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+            if _has_declared_constants {
+                let mut seen = Vec::new();
+                let mut constants = Vec::new();
+                for (name, constant, _) in state.stack.iter_rev_inner() {
+                    if name == SCOPE_SEARCH_BARRIER_MARKER {
+                        break;
+                    }
+                    if !seen.iter().any(|n| n == &name) {
+                        seen.push(name);
+                        if constant {
+                            constants.push(self.get_interned_string(name));
+                        }
+                    }
+                }
+                state.function_global_constants = constants;
+            }
             let stmt = self.parse_stmt(state, settings)?;
 
             if stmt.is_noop() {
                 continue;
             }
 
+            #[cfg(all(
+                not(feature = "no_function"),
+                not(feature = "no_optimize"),
+                not(feature = "no_closure")
+            ))]
+            state.finish_closures();
+
             let need_semicolon = !stmt.is_self_terminated();
 
+            #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+            if matches!(&stmt, Stmt::Var(_, options, ..) if options.contains(ASTFlags::CONSTANT)) {
+                _has_declared_constants = true;
+            }
+            #[cfg(all(not(feature = "no_function"), not(feature = "no_optimize")))]
+            if matches!(&stmt, Stmt::Var(..)) {
+                state.global_declarations += 1;
+            }
             statements.push(stmt);
 
             match state.input.peek().unwrap() {
