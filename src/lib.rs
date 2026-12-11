@@ -297,6 +297,10 @@ pub use func::ScriptFuncDef;
 
 #[cfg(feature = "internals")]
 #[cfg(not(feature = "no_function"))]
+pub use func::ScriptFuncPayload;
+
+#[cfg(feature = "internals")]
+#[cfg(not(feature = "no_function"))]
 pub use func::EncapsulatedEnviron;
 
 #[cfg(not(feature = "no_function"))]

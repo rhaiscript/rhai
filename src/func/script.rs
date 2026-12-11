@@ -18,9 +18,13 @@ pub enum ScriptFuncPayload {
     /// _(grain)_ A Rhai Grain VM to run the function body.
     #[cfg(feature = "grain")]
     GrainVM {
+        /// The compiled program holding this function.
         program: crate::grain::SharedProgram,
+        /// Parameters of the function, as indices into the program.
         params: FnArgsVec<u32>,
+        /// Bytecode of the function body.
         chunk: crate::grain::bytecode::Chunk,
+        /// Source span of the function body.
         span: crate::types::Span,
     },
 }
