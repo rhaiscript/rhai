@@ -2825,7 +2825,7 @@ impl Engine {
                 ensure_not_assignment(state.input)?;
                 (expr, pos)
             }
-            (Token::Loop, pos) => (Expr::Unit(Position::NONE), pos),
+            (Token::Loop, pos) => (Expr::BoolConstant(true, Position::NONE), pos),
             token => unreachable!("Token::While or Token::Loop expected but gets {:?}", token),
         };
         settings.pos = token_pos;

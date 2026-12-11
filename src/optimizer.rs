@@ -796,16 +796,7 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
         // while expr { block }
         Stmt::While(x, ..) => {
             let FlowControl { expr, body, .. } = &mut **x;
-            let is_loop = matches!(expr, Expr::Unit(..));
             optimize_expr(expr, state, false);
-            match expr {
-                Expr::BoolConstant(true, pos) => *expr = Expr::Unit(*pos),
-                // `()` marks a `loop`, so a condition that folds to `()` must stay a run-time type error
-                Expr::Unit(pos) if !is_loop => {
-                    *expr = Expr::DynamicConstant(Dynamic::UNIT.into(), *pos);
-                }
-                _ => (),
-            }
             *body.statements_mut() =
                 optimize_stmt_block(body.take_statements(), state, false, true, false);
         }

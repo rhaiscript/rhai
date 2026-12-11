@@ -460,7 +460,7 @@ pub enum Stmt {
     Switch(Box<(Expr, SwitchCasesCollection)>, Position),
     /// `while` expr `{` stmt `}` | `loop` `{` stmt `}`
     ///
-    /// If the guard expression is [`UNIT`][Expr::Unit], then it is a `loop` statement.
+    /// A `loop` statement has the guard expression `true`.
     While(Box<FlowControl>, Position),
     /// `do` `{` stmt `}` `while`|`until` expr
     ///
