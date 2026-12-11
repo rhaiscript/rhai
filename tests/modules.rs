@@ -24,6 +24,22 @@ fn test_module_syntax() {
 }
 
 #[test]
+#[cfg(not(any(feature = "no_function", feature = "no_object")))]
+fn test_module_map_closure_method() {
+    let mut engine = Engine::new();
+    let ast = engine.compile("fn resource() { #{ get: |n| n } }").unwrap();
+    let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap();
+
+    let mut resolver = StaticModuleResolver::new();
+    resolver.insert("m", module.clone());
+    engine.set_module_resolver(resolver);
+    engine.register_static_module("m", module.into());
+
+    assert_eq!(engine.eval::<INT>(r#"import "m" as imported; imported::resource().get(1)"#).unwrap(), 1);
+    assert_eq!(engine.eval::<INT>("m::resource().get(2)").unwrap(), 2);
+}
+
+#[test]
 fn test_module_sub_module() {
     let mut module = Module::new();
 
