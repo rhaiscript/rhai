@@ -24,6 +24,65 @@ fn test_module_syntax() {
 }
 
 #[test]
+#[cfg(not(any(feature = "no_function", feature = "no_object")))]
+fn test_module_map_closure_method() {
+    let mut engine = Engine::new();
+    let ast = engine.compile("fn resource() { #{ get: |n| n } }").unwrap();
+    let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap();
+
+    let mut resolver = StaticModuleResolver::new();
+    resolver.insert("m", module.clone());
+    engine.set_module_resolver(resolver);
+    engine.register_static_module("m", module.into());
+
+    assert_eq!(engine.eval::<INT>(r#"import "m" as imported; imported::resource().get(1)"#).unwrap(), 1);
+    assert_eq!(engine.eval::<INT>("m::resource().get(2)").unwrap(), 2);
+}
+
+#[cfg(not(any(feature = "no_function", feature = "no_index", feature = "no_object")))]
+fn check_module_array_closures(mut engine: Engine) {
+    let ast = engine
+        .compile(
+            "fn array() { [|n| n] }
+             fn array_of_maps() { [#{ get: |n| n }] }
+             fn map_of_arrays() { #{ a: [|n| n] } }",
+        )
+        .unwrap();
+    let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap();
+
+    let mut resolver = StaticModuleResolver::new();
+    resolver.insert("m", module.clone());
+    engine.set_module_resolver(resolver);
+    engine.register_static_module("m", module.into());
+
+    let results = [
+        "m::array()[0].call(1)",
+        "m::array_of_maps()[0].get(2)",
+        "m::map_of_arrays().a[0].call(3)",
+        r#"import "m" as imported; imported::array()[0].call(4)"#,
+        r#"import "m" as imported; imported::array_of_maps()[0].get(5)"#,
+        r#"import "m" as imported; imported::map_of_arrays().a[0].call(6)"#,
+    ]
+    .map(|script| engine.eval::<INT>(script).map_err(|err| err.to_string()));
+
+    assert_eq!(results, [Ok(1), Ok(2), Ok(3), Ok(4), Ok(5), Ok(6)]);
+}
+
+#[test]
+#[cfg(not(any(feature = "no_function", feature = "no_index", feature = "no_object")))]
+fn test_module_array_closures() {
+    check_module_array_closures(Engine::new());
+}
+
+#[test]
+#[cfg(not(any(feature = "no_function", feature = "no_index", feature = "no_object", feature = "no_optimize")))]
+fn test_module_array_closures_full_optimization() {
+    let mut engine = Engine::new();
+    engine.set_optimization_level(rhai::OptimizationLevel::Full);
+    check_module_array_closures(engine);
+}
+
+#[test]
 fn test_module_sub_module() {
     let mut module = Module::new();
 

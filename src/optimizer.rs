@@ -1175,7 +1175,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
         }
         // [ constant .. ]
         #[cfg(not(feature = "no_index"))]
-        Expr::Array(..) if expr.is_constant() => {
+        Expr::Array(..) if expr.is_template_constant() => {
             state.set_dirty();
             *expr = Expr::from_dynamic(expr.get_literal_value(None).unwrap().into(), expr.position());
         }
@@ -1184,7 +1184,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
         Expr::Array(x, ..) => x.iter_mut().for_each(|expr| optimize_expr(expr, state, false)),
         // #{ key:constant, .. }
         #[cfg(not(feature = "no_object"))]
-        Expr::Map(..) if expr.is_constant() => {
+        Expr::Map(..) if expr.is_template_constant() => {
             state.set_dirty();
             *expr = Expr::from_dynamic(expr.get_literal_value(None).unwrap().into(), expr.position());
         }
