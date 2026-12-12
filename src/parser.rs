@@ -33,8 +33,43 @@ use std::{
 
 pub type ParseResult<T> = Result<T, ParseError>;
 
+/// Script-defined functions parsed so far, keyed by function hash, plus an index of their names.
+///
+/// Every variable access asks whether its name is that of a function. Scanning all functions to
+/// answer takes quadratic time on scripts with many functions.
+///
+/// Functions can be added but not removed, so the two collections cannot go out of step.
 #[cfg(not(feature = "no_function"))]
-type FnLib = StraightHashMap<Shared<ScriptFuncDef>>;
+#[derive(Debug, Default)]
+pub struct FnLib {
+    functions: StraightHashMap<Shared<ScriptFuncDef>>,
+    names: std::collections::BTreeSet<ImmutableString>,
+}
+
+#[cfg(not(feature = "no_function"))]
+impl FnLib {
+    /// Add a function, replacing any existing one with the same hash.
+    fn insert(&mut self, hash: u64, func: Shared<ScriptFuncDef>) {
+        self.names.insert(func.name.clone());
+        self.functions.insert(hash, func);
+    }
+    /// Is there a function with this hash?
+    fn contains_hash(&self, hash: u64) -> bool {
+        self.functions.contains_key(&hash)
+    }
+    /// Is there a function with this name, regardless of its number of parameters?
+    fn contains_name(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+    /// Number of functions.
+    fn len(&self) -> usize {
+        self.functions.len()
+    }
+    /// Iterate all functions.
+    fn values(&self) -> impl Iterator<Item = &Shared<ScriptFuncDef>> {
+        self.functions.values()
+    }
+}
 
 /// Invalid variable name that acts as a search barrier in a [`Scope`].
 const SCOPE_SEARCH_BARRIER_MARKER: &str = "$ BARRIER $";
@@ -564,7 +599,7 @@ impl Engine {
         let (index, hit_barrier) = state.find_var(name);
 
         #[cfg(not(feature = "no_function"))]
-        let is_func_name = state.lib.values().any(|f| f.name == name);
+        let is_func_name = state.lib.contains_name(name);
         #[cfg(feature = "no_function")]
         let is_func_name = false;
 
@@ -3449,7 +3484,7 @@ impl Engine {
                             .as_ref()
                             .map_or(hash, |typ| crate::calc_typed_method_hash(hash, typ));
 
-                        if state.lib.contains_key(&hash) {
+                        if state.lib.contains_hash(hash) {
                             return Err(PERR::FnDuplicatedDefinition(
                                 f.name.to_string(),
                                 f.params.len(),
