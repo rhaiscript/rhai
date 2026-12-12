@@ -362,8 +362,10 @@ impl Expr {
                 #[cfg(not(feature = "no_function"))]
                 if let Some(global) = global {
                     if let Some(mut fn_ptr) = _value.write_lock::<FnPtr>() {
-                        // Create a new environment with the current module
-                        fn_ptr.env = Some(crate::Shared::new(global.into()));
+                        // Bind the current environment only when the pointer has none.
+                        if fn_ptr.env.is_none() {
+                            fn_ptr.env = Some(crate::Shared::new(global.into()));
+                        }
                     }
                 }
 
@@ -681,8 +683,8 @@ impl Expr {
             _ => false,
         }
     }
-    /// Can this constant be cloned from a map template without runtime evaluation?
-    #[cfg(not(feature = "no_object"))]
+    /// Can this constant be cloned without runtime evaluation?
+    #[cfg(any(not(feature = "no_optimize"), not(feature = "no_object")))]
     #[inline]
     #[must_use]
     pub(crate) fn is_template_constant(&self) -> bool {

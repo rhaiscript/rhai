@@ -84,7 +84,7 @@ impl Engine {
                 #[cfg(not(feature = "no_function"))]
                 let linked_script = fn_ptr
                     .typ
-                    .get_linked_script(global, args.len())
+                    .get_linked_script(global, fn_ptr.env.as_deref(), args.len())
                     .map(|(fn_def, env)| (fn_def.clone(), fn_ptr.env.as_ref().or(env).cloned()));
 
                 match fn_ptr.typ {
@@ -179,8 +179,8 @@ impl Engine {
 
                 #[cfg(not(feature = "no_function"))]
                 let linked_script = typ
-                    .get_linked_script(global, args.len())
-                    .map(|(fn_def, env)| (fn_def.clone(), fn_env.or_else(|| env.cloned())));
+                    .get_linked_script(global, fn_env.as_deref(), args.len())
+                    .map(|(fn_def, env)| (fn_def.clone(), fn_env.as_ref().or(env).cloned()));
 
                 match typ {
                     // Linked to scripted function - short-circuit
@@ -307,8 +307,11 @@ impl Engine {
 
                             // Get scripted function if linked
                             #[cfg(not(feature = "no_function"))]
-                            let linked_script =
-                                fn_ptr.typ.get_linked_script(global, call_args.len());
+                            let linked_script = fn_ptr.typ.get_linked_script(
+                                global,
+                                fn_ptr.env.as_deref(),
+                                call_args.len(),
+                            );
 
                             match fn_ptr.typ {
                                 // Linked to scripted function
@@ -484,8 +487,8 @@ impl Engine {
                 // Get scripted function if linked
                 #[cfg(not(feature = "no_function"))]
                 let linked_script = typ
-                    .get_linked_script(global, curry.len() + args_expr.len())
-                    .map(|(f, e)| (f.clone(), fn_env.or_else(|| e.cloned())));
+                    .get_linked_script(global, fn_env.as_deref(), curry.len() + args_expr.len())
+                    .map(|(f, e)| (f.clone(), fn_env.as_ref().or(e).cloned()));
 
                 match typ {
                     // Linked to scripted function - short-circuit
