@@ -1415,10 +1415,10 @@ impl Lowering {
             }
 
             // `loop` and `while true` are the same node: Rhai marks an
-            // unconditional loop with a unit or `true` guard.
+            // unconditional loop with a `true` guard.
             Stmt::While(payload, ..) => {
                 let FlowControl { expr, body, .. } = &**payload;
-                let unconditional = matches!(expr, Expr::Unit(..) | Expr::BoolConstant(true, ..));
+                let unconditional = matches!(expr, Expr::BoolConstant(true, ..));
 
                 self.emit_at(Op::Tick, body.position());
 

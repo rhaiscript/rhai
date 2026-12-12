@@ -139,4 +139,7 @@ fn test_binary_ops_null_coalesce() {
 
     assert_eq!(engine.eval::<INT>("let x = 42; x ?? 123").unwrap(), 42);
     assert_eq!(engine.eval::<INT>("let x = (); x ?? 123").unwrap(), 123);
+    engine.eval::<()>("() ?? ()").unwrap();
+    #[cfg(not(feature = "no_object"))]
+    engine.eval::<()>("const C = #{ a: 1 }; C.b ?? C.c").unwrap();
 }

@@ -797,9 +797,6 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
         Stmt::While(x, ..) => {
             let FlowControl { expr, body, .. } = &mut **x;
             optimize_expr(expr, state, false);
-            if let Expr::BoolConstant(true, pos) = expr {
-                *expr = Expr::Unit(*pos);
-            }
             *body.statements_mut() =
                 optimize_stmt_block(body.take_statements(), state, false, true, false);
         }
@@ -1299,7 +1296,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
 
             if x.is_empty() {
                 state.set_dirty();
-                *expr = Expr::BoolConstant(false, start_pos);
+                *expr = Expr::Unit(start_pos);
             } else if x.len() == 1 {
                 state.set_dirty();
                 *expr = x[0].take();
