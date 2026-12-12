@@ -648,17 +648,27 @@ fn test_module_closures_in_constant_containers() {
             .compile(
                 "
                     fn helper(n) { n + 40 }
+                    fn identity(x) { x }
                     fn direct() { #{ get: |n| helper(n) } }
                     fn nested() { #{ inner: #{ get: |n| helper(n) }, value: 1 } }
                     fn constant() { const obj = #{ get: |n| helper(n) }; obj }
                     fn constant_fn() { const f = |n| helper(n); #{ get: f } }
+                    fn argument() { identity(#{ get: |n| helper(n) }) }
+                    fn curried() { (|obj, n| obj.get(n)).curry(#{ get: |n| helper(n) }) }
                 ",
             )
             .unwrap();
         let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap();
         engine.register_static_module("closure_test", module.into());
 
-        for script in ["closure_test::direct().get(2)", "closure_test::nested().inner.get(2)", "closure_test::constant().get(2)", "closure_test::constant_fn().get(2)"] {
+        for script in [
+            "closure_test::direct().get(2)",
+            "closure_test::nested().inner.get(2)",
+            "closure_test::constant().get(2)",
+            "closure_test::constant_fn().get(2)",
+            "closure_test::argument().get(2)",
+            "closure_test::curried().call(2)",
+        ] {
             assert_eq!(engine.eval::<INT>(script).unwrap(), 42, "{script}");
         }
 

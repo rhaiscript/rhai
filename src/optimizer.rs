@@ -947,6 +947,7 @@ fn move_constant_arg(arg_expr: &mut Expr) -> bool {
         #[cfg(not(feature = "no_float"))]
         Expr::FloatConstant(..) => false,
 
+        _ if !arg_expr.is_template_constant() => false,
         _ => arg_expr.get_literal_value(None).map_or(false, |value| {
             *arg_expr = Expr::from_dynamic(value.into(), arg_expr.start_position());
             true
@@ -1351,6 +1352,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
                                 && x.name == KEYWORD_FN_PTR_CURRY
                                 && matches!(x.args[0], Expr::DynamicConstant(ref v, ..) if v.is_fnptr())
                                 && x.constant_args()
+                                && x.args.iter().skip(1).all(Expr::is_template_constant)
         => {
             let mut fn_ptr = x.args[0].get_literal_value(None).unwrap().cast::<FnPtr>();
             fn_ptr.extend(x.args.iter().skip(1).map(|arg_expr| arg_expr.get_literal_value(None).unwrap()));
@@ -1410,6 +1412,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
         // Eagerly call functions
         Expr::FnCall(x, pos) if state.optimization_level == OptimizationLevel::Full // full optimizations
                                 && x.constant_args() // all arguments are constants
+                                && x.args.iter().all(Expr::is_template_constant)
         => {
             // First search for script-defined functions (can override built-in)
             let _has_script_fn = false;
