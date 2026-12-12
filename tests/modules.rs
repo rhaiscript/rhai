@@ -693,6 +693,79 @@ fn test_module_closures_in_constant_containers() {
 }
 
 #[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_object"))]
+#[cfg(not(feature = "no_closure"))]
+#[test]
+fn test_module_closure_environment_isolation() {
+    let mut engine = Engine::new();
+    #[cfg(not(feature = "unchecked"))]
+    engine.set_max_expr_depths(64, 64);
+    engine.register_fn("invoke", |context: rhai::NativeCallContext, f: rhai::FnPtr, n: INT| f.call_within_context::<INT>(&context, (n,)));
+
+    #[cfg(not(feature = "no_optimize"))]
+    let levels = [rhai::OptimizationLevel::None, rhai::OptimizationLevel::Simple, rhai::OptimizationLevel::Full];
+    #[cfg(feature = "no_optimize")]
+    let levels = [()];
+
+    for level in levels {
+        #[cfg(not(feature = "no_optimize"))]
+        engine.set_optimization_level(level);
+        #[cfg(feature = "no_optimize")]
+        let _ = level;
+
+        let mut resolver = StaticModuleResolver::new();
+        let mut module_a = Module::new();
+        module_a.set_var("VALUE", 10 as INT);
+        resolver.insert("dep_a", module_a);
+        let mut module_b = Module::new();
+        module_b.set_var("VALUE", 20 as INT);
+        resolver.insert("dep_b", module_b);
+        engine.set_module_resolver(resolver);
+
+        let make_module = |name| {
+            let ast = engine
+                .compile(format!(
+                    r#"
+                        import "{name}" as dep;
+                        fn helper(n) {{ n + dep::VALUE }}
+                        fn resource(offset) {{
+                            #{{ value: 1, get: |n| helper(n) + offset + this.value }}
+                        }}
+                        fn callback(offset) {{ #{{ get: |n| helper(n) + offset }} }}
+                        fn mutable() {{ #{{ value: 40, inc: |n| this.value += n }} }}
+                    "#
+                ))
+                .unwrap();
+            Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap()
+        };
+        let a = make_module("dep_a");
+        let b = make_module("dep_b");
+        engine.register_static_module("first", a.clone().into());
+        engine.register_static_module("second", b.clone().into());
+        let mut resolver = StaticModuleResolver::new();
+        resolver.insert("a", a);
+        resolver.insert("b", b);
+        engine.set_module_resolver(resolver);
+
+        for imports in ["", r#"import "a" as first; import "b" as second;"#] {
+            for (expr, expected) in [
+                ("first::resource(30).get(1)", 42),
+                ("second::resource(30).get(1)", 52),
+                ("let a = first::resource(30); let b = second::resource(30); a.get(1) + b.get(1)", 94),
+                ("let a = first::resource(30); a.call(a.get, 1)", 42),
+                ("first::callback(30).get.call(1)", 41),
+                ("call(second::callback(30).get, 1)", 51),
+                ("invoke(first::callback(30).get, 1)", 41),
+                ("let a = first::mutable(); a.inc(2); a.value", 42),
+            ] {
+                let script = format!("fn helper(n) {{ n + 90 }} {imports} {expr}");
+                assert_eq!(engine.eval::<INT>(&script).unwrap(), expected, "{script}");
+            }
+        }
+    }
+}
+
+#[cfg(not(feature = "no_function"))]
 #[test]
 fn text_module_constant_store() {
     let mut engine = Engine::new();
