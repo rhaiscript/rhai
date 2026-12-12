@@ -103,12 +103,13 @@ macro_rules! gen_arithmetic_functions {
                 #[rhai_fn(name = ">>")]
                 pub fn shift_right(x: $arg_type, y: INT) -> $arg_type {
                     if cfg!(not(feature = "unchecked")) {
+                        // Shifting out all the bits leaves only the sign bits (zero if unsigned)
                         if cfg!(not(feature = "only_i32")) && y > (u32::MAX as INT) {
-                            x.wrapping_shr(u32::MAX)
+                            x.min(0).wrapping_shr(u32::MAX)
                         } else if y < 0 {
                             shift_left(x, y.checked_abs().unwrap_or(INT::MAX))
                         } else {
-                            x.checked_shr(u32::try_from(y).unwrap()).unwrap_or_else(|| x.wrapping_shr(u32::MAX))
+                            x.checked_shr(u32::try_from(y).unwrap()).unwrap_or_else(|| x.min(0).wrapping_shr(u32::MAX))
                         }
                     } else if y < 0 {
                         x << -y
