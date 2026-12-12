@@ -285,8 +285,12 @@ mod float_functions {
     /// Convert the floating-point number into an integer.
     #[rhai_fn(name = "to_int", return_raw)]
     pub fn f32_to_int(x: f32) -> RhaiResultOf<INT> {
+        let t = x.trunc();
+        // `INT::MAX` may not be exactly representable, so compare against `-INT::MIN` instead
         #[allow(clippy::cast_precision_loss)]
-        if cfg!(not(feature = "unchecked")) && (x > (INT::MAX as f32) || x < (INT::MIN as f32)) {
+        if cfg!(not(feature = "unchecked"))
+            && (t.is_nan() || t >= -(INT::MIN as f32) || t < (INT::MIN as f32))
+        {
             return Err(ERR::ErrorArithmetic(
                 format!("Integer overflow: to_int({x})"),
                 Position::NONE,
@@ -294,13 +298,17 @@ mod float_functions {
             .into());
         }
 
-        Ok(x.trunc() as INT)
+        Ok(t as INT)
     }
     /// Convert the floating-point number into an integer.
     #[rhai_fn(name = "to_int", return_raw)]
     pub fn f64_to_int(x: f64) -> RhaiResultOf<INT> {
+        let t = x.trunc();
+        // `INT::MAX` may not be exactly representable, so compare against `-INT::MIN` instead
         #[allow(clippy::cast_precision_loss)]
-        if cfg!(not(feature = "unchecked")) && (x > (INT::MAX as f64) || x < (INT::MIN as f64)) {
+        if cfg!(not(feature = "unchecked"))
+            && (t.is_nan() || t >= -(INT::MIN as f64) || t < (INT::MIN as f64))
+        {
             return Err(ERR::ErrorArithmetic(
                 format!("Integer overflow: to_int({x})"),
                 Position::NONE,
@@ -308,7 +316,7 @@ mod float_functions {
             .into());
         }
 
-        Ok(x.trunc() as INT)
+        Ok(t as INT)
     }
     /// Parse a string into a floating-point number.
     ///

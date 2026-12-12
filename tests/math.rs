@@ -49,6 +49,30 @@ fn test_math() {
     }
 }
 
+#[cfg(not(feature = "no_float"))]
+#[cfg(not(feature = "unchecked"))]
+#[test]
+fn test_math_float_to_int() {
+    let engine = Engine::new();
+
+    #[cfg(not(feature = "only_i32"))]
+    {
+        assert_eq!(engine.eval::<INT>("to_int(-9223372036854775808.0)").unwrap(), INT::MIN);
+        #[cfg(not(feature = "f32_float"))]
+        assert_eq!(engine.eval::<INT>("to_int(9223372036854774784.0)").unwrap(), 9223372036854774784);
+        assert!(matches!(*engine.eval::<INT>("to_int(9223372036854775808.0)").expect_err("expects overflow"), EvalAltResult::ErrorArithmetic(..)));
+    }
+    #[cfg(feature = "only_i32")]
+    {
+        assert_eq!(engine.eval::<INT>("to_int(-2147483648.9)").unwrap(), INT::MIN);
+        #[cfg(not(feature = "f32_float"))]
+        assert_eq!(engine.eval::<INT>("to_int(2147483647.9)").unwrap(), INT::MAX);
+        assert!(matches!(*engine.eval::<INT>("to_int(2147483648.0)").expect_err("expects overflow"), EvalAltResult::ErrorArithmetic(..)));
+    }
+
+    assert!(matches!(*engine.eval::<INT>("to_int(0.0 / 0.0)").expect_err("expects error"), EvalAltResult::ErrorArithmetic(..)));
+}
+
 #[test]
 fn test_math_parse() {
     let engine = Engine::new();
