@@ -6,8 +6,7 @@ use crate::eval::GlobalRuntimeState;
 use crate::func::FnCallHashes;
 use crate::types::{dynamic::Union, Ident, Token};
 use crate::{
-    calc_fn_hash, Dynamic, FnArgsVec, FnPtr, Identifier, ImmutableString, Position, StaticVec,
-    ThinVec, INT,
+    Dynamic, FnArgsVec, FnPtr, Identifier, ImmutableString, Position, StaticVec, ThinVec, INT,
 };
 #[cfg(feature = "no_std")]
 use std::prelude::v1::*;
@@ -16,7 +15,6 @@ use std::{
     fmt,
     fmt::Write,
     hash::Hash,
-    iter::once,
     mem,
     num::{NonZeroU8, NonZeroUsize},
 };
@@ -483,20 +481,6 @@ impl Expr {
 
             #[cfg(not(feature = "no_object"))]
             Union::Map(m, ..) => Self::DynamicConstant(Box::new((*m).into()), pos),
-
-            Union::FnPtr(f, ..) if !f.is_curried() => Self::FnCall(
-                FnCallExpr {
-                    #[cfg(not(feature = "no_module"))]
-                    namespace: crate::module::Namespace::NONE,
-                    name: KEYWORD_FN_PTR.into(),
-                    hashes: FnCallHashes::from_hash(calc_fn_hash(None, f.fn_name(), 1)),
-                    args: once(Self::StringConstant(f.fn_name().into(), pos)).collect(),
-                    capture_parent_scope: false,
-                    op_token: None,
-                }
-                .into(),
-                pos,
-            ),
 
             _ => Self::DynamicConstant(value.into(), pos),
         }

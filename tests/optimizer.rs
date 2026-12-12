@@ -357,3 +357,24 @@ fn test_optimizer_interpolated_string() {
         assert_eq!(engine.eval::<String>("`${42}`").unwrap(), "<42>", "{level:?}");
     }
 }
+
+#[cfg(not(feature = "no_function"))]
+#[test]
+fn test_optimizer_const_fn_ptr() {
+    #[allow(deprecated)]
+    let triple = rhai::FnPtr::from_fn("triple", |_, args| Ok((args[0].as_int().unwrap() * 3).into())).unwrap();
+
+    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+        let mut engine = Engine::new();
+        engine.set_optimization_level(level);
+
+        assert_eq!(engine.eval::<INT>("const F = |x| x + 1; call(F, 41)").unwrap(), 42, "{level:?}");
+        #[cfg(not(feature = "no_object"))]
+        assert_eq!(engine.eval::<INT>("const M = #{ f: |x| x + 1 }; let f = M.f; f.call(41)").unwrap(), 42, "{level:?}");
+
+        let mut scope = Scope::new();
+        scope.push_constant("T", triple.clone());
+        let ast = engine.compile_with_scope(&scope, "call(T, 14)").unwrap();
+        assert_eq!(engine.eval_ast_with_scope::<INT>(&mut scope, &ast).unwrap(), 42, "{level:?}");
+    }
+}
