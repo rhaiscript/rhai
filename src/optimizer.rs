@@ -232,13 +232,14 @@ fn optimize_stmt_block(
                 Stmt::Var(x, options, ..) => {
                     optimize_expr(&mut x.1, state, false);
 
-                    let value = if options.contains(ASTFlags::CONSTANT) && x.1.is_constant() {
-                        // constant literal
-                        Some(Cow::Owned(x.1.get_literal_value(None).unwrap()))
-                    } else {
-                        // variable
-                        None
-                    };
+                    let value =
+                        if options.contains(ASTFlags::CONSTANT) && x.1.is_template_constant() {
+                            // constant literal
+                            Some(Cow::Owned(x.1.get_literal_value(None).unwrap()))
+                        } else {
+                            // variable
+                            None
+                        };
                     state.push_var(x.0.name.clone(), value);
                 }
                 // Optimize the statement, preserve result if necessary only for the last one
@@ -1175,7 +1176,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
         }
         // [ constant .. ]
         #[cfg(not(feature = "no_index"))]
-        Expr::Array(..) if expr.is_constant() => {
+        Expr::Array(..) if expr.is_template_constant() => {
             state.set_dirty();
             *expr = Expr::from_dynamic(expr.get_literal_value(None).unwrap().into(), expr.position());
         }
@@ -1184,7 +1185,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
         Expr::Array(x, ..) => x.iter_mut().for_each(|expr| optimize_expr(expr, state, false)),
         // #{ key:constant, .. }
         #[cfg(not(feature = "no_object"))]
-        Expr::Map(..) if expr.is_constant() => {
+        Expr::Map(..) if expr.is_template_constant() => {
             state.set_dirty();
             *expr = Expr::from_dynamic(expr.get_literal_value(None).unwrap().into(), expr.position());
         }

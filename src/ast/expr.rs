@@ -697,8 +697,8 @@ impl Expr {
             _ => false,
         }
     }
-    /// Can this constant be cloned from a map template without runtime evaluation?
-    #[cfg(not(feature = "no_object"))]
+    /// Can this constant be cloned without runtime evaluation?
+    #[cfg(any(not(feature = "no_optimize"), not(feature = "no_object")))]
     #[inline]
     #[must_use]
     pub(crate) fn is_template_constant(&self) -> bool {
