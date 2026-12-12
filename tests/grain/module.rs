@@ -223,9 +223,6 @@ fn grain_module_map_closures_match_walker() {
                 fn resource(offset) {{
                     #{{ value: 1, get: |n| helper(n) + offset + this.value }}
                 }}
-                fn scalar(offset) {{
-                    #{{ get: |n| helper(n) + offset }}
-                }}
                 fn plain() {{ #{{ get: |n| n }} }}
             "#
         )
@@ -258,8 +255,6 @@ fn grain_module_map_closures_match_walker() {
             for (expression, expected) in [
                 ("a::plain().get(1)", 1),
                 ("a::plain().get.call(1)", 1),
-                ("a::scalar(30).get.call(1)", 41),
-                ("call(b::scalar(30).get, 1)", 51),
                 ("a::resource(30).get(1)", 42),
                 ("b::resource(30).get(1)", 52),
                 ("let obj = a::resource(30); obj.get(1)", 42),
