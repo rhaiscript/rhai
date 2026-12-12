@@ -1,4 +1,4 @@
-use rhai::{Engine, INT};
+use rhai::{Engine, EvalAltResult, INT};
 
 #[test]
 fn test_while() {
@@ -41,6 +41,9 @@ fn test_while() {
             .unwrap(),
         12
     );
+
+    // A condition that folds to `()` is a type error, not an endless `loop`
+    assert!(matches!(*engine.run("let x = 0; while () ?? () { x += 1; if x > 5 { break; } }").unwrap_err(), EvalAltResult::ErrorMismatchDataType(..)));
 }
 
 #[test]

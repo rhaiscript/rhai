@@ -514,9 +514,7 @@ impl Engine {
             }
 
             // Loop
-            Stmt::While(x, ..)
-                if matches!(x.expr, Expr::Unit(..) | Expr::BoolConstant(true, ..)) =>
-            {
+            Stmt::While(x, ..) if matches!(x.expr, Expr::BoolConstant(true, ..)) => {
                 let FlowControl { body, .. } = &**x;
 
                 if body.is_empty() {
