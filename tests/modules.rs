@@ -588,6 +588,45 @@ fn test_module_closure_keeps_imports() {
 }
 
 #[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_closure"))]
+#[cfg(not(feature = "no_object"))]
+#[test]
+fn test_module_map_closure_method() {
+    let mut engine = Engine::new();
+    let ast = engine
+        .compile(
+            "
+                fn resource() { #{ get: |n| n } }
+                fn captured_resource() {
+                    let offset = 40;
+                    #{ value: 1, get: |n| offset + this.value + n }
+                }
+            ",
+        )
+        .unwrap();
+    let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap();
+
+    engine.register_static_module("m", module.clone().into());
+    let mut resolver = StaticModuleResolver::new();
+    resolver.insert("m", module);
+    engine.set_module_resolver(resolver);
+
+    for prefix in ["", r#"import "m" as m;"#] {
+        for (script, expected) in [
+            ("m::resource().get(1)", 1),
+            ("let obj = m::resource(); obj.get(1)", 1),
+            ("m::resource().get.call(1)", 1),
+            ("call(m::resource().get, 1)", 1),
+            ("m::captured_resource().get(1)", 42),
+            ("let obj = m::captured_resource(); obj.get(1)", 42),
+            ("let obj = m::captured_resource(); obj.call(obj.get, 1)", 42),
+        ] {
+            assert_eq!(engine.eval::<INT>(&format!("{prefix} {script}")).unwrap(), expected, "{prefix} {script}");
+        }
+    }
+}
+
+#[cfg(not(feature = "no_function"))]
 #[test]
 fn text_module_constant_store() {
     let mut engine = Engine::new();
