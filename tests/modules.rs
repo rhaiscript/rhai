@@ -766,6 +766,33 @@ fn test_module_closure_environment_isolation() {
 }
 
 #[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_object"))]
+#[cfg(not(feature = "no_closure"))]
+#[test]
+fn test_prebound_fn_ptr_keeps_its_environment() {
+    let mut engine = Engine::new();
+    let inner_ast = engine.compile("fn helper(n) { n + 10 } fn make() { |offset, n| helper(n) + offset }").unwrap();
+    let module = Module::eval_ast_as_new(Scope::new(), &inner_ast, &engine).unwrap();
+    engine.register_static_module("inner", module.into());
+
+    let callback = engine.eval::<rhai::FnPtr>("inner::make().curry(0)").unwrap();
+    let mut scope = Scope::new();
+    scope.push_constant("callback", callback);
+
+    let ast = engine
+        .compile_with_scope(
+            &scope,
+            "
+                fn helper(n) { n + 100 }
+                let obj = #{ get: callback };
+                obj.get(1)
+            ",
+        )
+        .unwrap();
+    assert_eq!(engine.eval_ast_with_scope::<INT>(&mut scope, &ast).unwrap(), 11);
+}
+
+#[cfg(not(feature = "no_function"))]
 #[test]
 fn text_module_constant_store() {
     let mut engine = Engine::new();

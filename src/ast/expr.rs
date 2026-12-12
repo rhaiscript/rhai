@@ -364,8 +364,10 @@ impl Expr {
                 #[cfg(not(feature = "no_function"))]
                 if let Some(global) = global {
                     if let Some(mut fn_ptr) = _value.write_lock::<FnPtr>() {
-                        // Create a new environment with the current module
-                        fn_ptr.env = Some(crate::Shared::new(global.into()));
+                        // Bind the current environment only when the pointer has none.
+                        if fn_ptr.env.is_none() {
+                            fn_ptr.env = Some(crate::Shared::new(global.into()));
+                        }
                     }
                 }
 
