@@ -1129,6 +1129,43 @@ impl Lowering {
                 Lowered::Empty
             }
 
+            #[cfg(not(feature = "no_module"))]
+            Stmt::Assignment(payload) if matches!(&payload.1.lhs, Expr::Variable(v, ..) if has_namespace!(v)) =>
+            {
+                let (op_info, binary) = &**payload;
+                let Expr::Variable(v, ..) = &binary.lhs else {
+                    unreachable!("checked by the guard");
+                };
+                let name =
+                    self.push_name(crate::grain::bytecode::names::qualify(&v.2, &v.1).into());
+
+                self.expression(&binary.rhs);
+
+                // Lookup errors point at the namespace; assignment errors point
+                // at the variable, except for shared values.
+                self.emit_at(Op::LoadSharedNamed(name), v.2.position());
+                let op = self.op_assignment(op_info);
+
+                #[cfg(not(feature = "no_closure"))]
+                {
+                    self.caps.insert(Caps::SHARING);
+                    self.emit(Op::IsShared);
+                    let not_shared = self.emit_jump_if_false(v.2.position());
+                    self.emit_at(Op::AssignNamed { name, op }, v.2.position());
+                    let done = self.emit_jump();
+                    self.patch_here(not_shared);
+                    self.emit_at(Op::AssignNamed { name, op }, binary.lhs.position());
+                    self.patch_here(done);
+                }
+                #[cfg(feature = "no_closure")]
+                {
+                    self.emit(Op::Pop);
+                    self.emit_at(Op::AssignNamed { name, op }, binary.lhs.position());
+                }
+                self.caps.insert(Caps::MODULE);
+                Lowered::Empty
+            }
+
             // A variable no slot names — the caller's. Same shape as above,
             // and the same op-assignment resolution; only where the target
             // lives differs.

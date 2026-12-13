@@ -19,7 +19,7 @@
 // that run all of them.
 use super::corpus;
 
-use rhai::grain::{Compiler, Vm};
+use rhai::grain::{Compiler, Program, Vm};
 use rhai::{Dynamic, Engine, EvalAltResult, Module, Scope, INT};
 
 /// What a run produced, in a form two runs can be compared on.
@@ -412,6 +412,95 @@ fn a_global_module_constant_resolves() {
 fn a_script_function_reads_global_constants() {
     agree("const ANSWER = 42; fn answer() { global::ANSWER } answer()", |_| {}, true);
     agree("fn answer() { global::ANSWER } { const ANSWER = 42; answer() }", |_| {}, true);
+}
+
+#[test]
+#[cfg(not(feature = "no_module"))]
+fn qualified_variable_assignments_match_the_walker() {
+    let mut engine = corpus::engine();
+    let mut module = Module::new();
+    module.set_var("VALUE", 42 as INT);
+    engine.register_static_module("m", module.into());
+
+    for source in [
+        "m::VALUE = 1",
+        "m::VALUE += 1",
+        "m::MISSING = 1",
+        "missing::VALUE = 1",
+        "m::VALUE = missing_rhs",
+        "m::MISSING = missing_rhs",
+        "m::missing::VALUE = 1",
+        "m :: VALUE = 1",
+        "m::VALUE = { side += 1; 42 }",
+    ] {
+        let ast = engine.compile(source).expect("must compile");
+        let program = Compiler::new().compile(&ast);
+        assert_eq!(program.residual_count(), 0, "{source}");
+
+        let mut walked = Scope::new();
+        walked.push("side", 0 as INT);
+        let mut global = Vm::new(&engine).into_global_state();
+        let expected = Module::eval_ast_as_new_raw(&engine, &mut walked, &mut global, &ast).unwrap_err();
+        let mut run = Scope::new();
+        run.push("side", 0 as INT);
+        let actual = Vm::new(&engine).eval_with_scope(&mut run, &program).unwrap_err();
+        assert_eq!(format!("{actual:?}"), format!("{expected:?}"), "{source}");
+        assert_eq!(run.get_value::<INT>("side"), walked.get_value::<INT>("side"), "{source}");
+
+        let artifact = program.write().expect("must serialize");
+        let loaded = Program::read(&artifact).expect("must deserialize");
+        let mut run = Scope::new();
+        run.push("side", 0 as INT);
+        let actual = Vm::new(&engine).eval_with_scope(&mut run, &loaded).unwrap_err();
+        assert_eq!(format!("{actual:?}"), format!("{expected:?}"), "{source} after round-trip");
+        assert_eq!(run.get_value::<INT>("side"), walked.get_value::<INT>("side"), "{source} after round-trip");
+    }
+}
+
+#[test]
+#[cfg(not(any(feature = "no_module", feature = "no_function")))]
+fn assigning_to_global_constants_in_functions_matches_the_walker() {
+    let engine = corpus::engine();
+    for source in ["const LOCK = 60; fn tick() { global::LOCK = 0; } tick()", "const LOCK = 60; fn tick() { global::LOCK += 1; } tick()", "fn tick() { global::MISSING = 0; } tick()"] {
+        let ast = engine.compile(source).expect("must compile");
+        let program = Compiler::new().compile(&ast);
+        assert_eq!(program.residual_count(), 0, "{source}");
+        let expected = Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap_err();
+        let actual = Vm::new(&engine).eval_with_scope(&mut Scope::new(), &program).unwrap_err();
+        assert_eq!(format!("{actual:?}"), format!("{expected:?}"), "{source}");
+    }
+}
+
+#[test]
+#[cfg(not(any(feature = "no_module", feature = "no_closure")))]
+fn qualified_shared_variable_assignments_match_the_walker() {
+    for (source, read_only) in [("m::VALUE = 7", false), ("m::VALUE += 7", false), ("m::VALUE += \"bad\"", false), ("m::VALUE = 7", true)] {
+        let setup = || {
+            let mut engine = corpus::engine();
+            let value = Dynamic::from_int(42);
+            let value = if read_only { value.into_read_only() } else { value }.into_shared();
+            let mut module = Module::new();
+            module.set_var("VALUE", value.clone());
+            engine.register_static_module("m", module.into());
+            (engine, value)
+        };
+        let (engine, walked_value) = setup();
+        let ast = engine.compile(source).expect("must compile");
+        let expected = Module::eval_ast_as_new(Scope::new(), &ast, &engine).map(|_| ()).map_err(|err| format!("{err:?}"));
+        let (engine, run_value) = setup();
+        let program = Compiler::new().compile(&ast);
+        assert_eq!(program.residual_count(), 0, "{source}");
+        let actual = Vm::new(&engine).eval_with_scope(&mut Scope::new(), &program).map(|_| ()).map_err(|err| format!("{err:?}"));
+        assert_eq!(actual, expected, "{source}, read-only: {read_only}");
+        assert_eq!(run_value.as_int(), walked_value.as_int(), "{source}, read-only: {read_only}");
+
+        let artifact = program.write().expect("must serialize");
+        let loaded = Program::read(&artifact).expect("must deserialize");
+        let (engine, loaded_value) = setup();
+        let actual = Vm::new(&engine).eval_with_scope(&mut Scope::new(), &loaded).map(|_| ()).map_err(|err| format!("{err:?}"));
+        assert_eq!(actual, expected, "{source} after round-trip, read-only: {read_only}");
+        assert_eq!(loaded_value.as_int(), walked_value.as_int(), "{source} after round-trip, read-only: {read_only}");
+    }
 }
 
 #[test]
