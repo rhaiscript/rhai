@@ -242,6 +242,18 @@ fn test_string_substring() {
 }
 
 #[test]
+fn test_string_empty_inclusive_range() {
+    let engine = Engine::new();
+
+    // An inclusive range with end < start is empty, same as `3..3`
+    assert_eq!(engine.eval::<String>(r#"let x = "hello"; sub_string(x, 3..=2)"#).unwrap(), "");
+    assert_eq!(engine.eval::<String>(r#"let x = "hello"; sub_string(x, 0..=-1)"#).unwrap(), "");
+    assert_eq!(engine.eval::<String>(r#"let x = "hello"; sub_string(x, 3..=3)"#).unwrap(), "l");
+    assert_eq!(engine.eval::<String>(r#"let x = "hello"; crop(x, 3..=2); x"#).unwrap(), "");
+    assert_eq!(engine.eval::<String>(r#"let x = "hello"; crop(x, 3..=3); x"#).unwrap(), "l");
+}
+
+#[test]
 fn test_string_pad() {
     let engine = Engine::new();
 
