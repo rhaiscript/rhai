@@ -154,6 +154,20 @@ fn test_arrays_empty_inclusive_range() {
     assert!(engine.eval::<bool>("let x = [1, 2, 3, 4, 5]; let y = x; retain(x, 3..=2); retain(y, 3..3); x == y").unwrap());
 }
 
+#[test]
+fn test_arrays_get_set_out_of_bounds() {
+    let engine = Engine::new();
+
+    assert_eq!(engine.eval::<INT>("let y = [1, 2, 3]; get(y, -3)").unwrap(), 1);
+    assert!(engine.eval::<Dynamic>("let y = [1, 2, 3]; get(y, -4)").unwrap().is_unit());
+    assert!(engine.eval::<Dynamic>("let y = [1, 2, 3]; get(y, -99)").unwrap().is_unit());
+    assert!(engine.eval::<Dynamic>("let y = [1, 2, 3]; get(y, 3)").unwrap().is_unit());
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3]; set(y, -3, 42); y").unwrap().into_typed_array::<INT>().unwrap(), [42, 2, 3]);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3]; set(y, -4, 42); y").unwrap().into_typed_array::<INT>().unwrap(), [1, 2, 3]);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3]; set(y, -99, 42); y").unwrap().into_typed_array::<INT>().unwrap(), [1, 2, 3]);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3]; set(y, 3, 42); y").unwrap().into_typed_array::<INT>().unwrap(), [1, 2, 3]);
+}
+
 #[cfg(not(feature = "no_float"))]
 #[cfg(not(feature = "no_object"))]
 #[test]

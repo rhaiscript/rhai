@@ -34,6 +34,22 @@ fn test_blobs() {
 }
 
 #[test]
+fn test_blobs_get_set_out_of_bounds() {
+    let engine = Engine::new();
+    let mut scope = Scope::new();
+    scope.push("x", Blob::from_iter([1, 2, 3]));
+
+    assert_eq!(engine.eval_with_scope::<INT>(&mut scope.clone(), "get(x, -3)").unwrap(), 1);
+    assert_eq!(engine.eval_with_scope::<INT>(&mut scope.clone(), "get(x, -4)").unwrap(), 0);
+    assert_eq!(engine.eval_with_scope::<INT>(&mut scope.clone(), "get(x, -99)").unwrap(), 0);
+    assert_eq!(engine.eval_with_scope::<INT>(&mut scope.clone(), "get(x, 3)").unwrap(), 0);
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "set(x, -3, 42); x").unwrap(), [42, 2, 3]);
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "set(x, -4, 42); x").unwrap(), [1, 2, 3]);
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "set(x, -99, 42); x").unwrap(), [1, 2, 3]);
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "set(x, 3, 42); x").unwrap(), [1, 2, 3]);
+}
+
+#[test]
 fn test_blobs_empty_inclusive_range() {
     let engine = Engine::new();
 

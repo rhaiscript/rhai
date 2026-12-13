@@ -180,15 +180,9 @@ pub mod blob_functions {
     /// ```
     #[rhai_fn(pure)]
     pub fn get(blob: &mut Blob, index: INT) -> INT {
-        if blob.is_empty() {
+        let Some(index) = calc_index(blob.len(), index, true) else {
             return 0;
-        }
-
-        let (index, ..) = calc_offset_len(blob.len(), index, 0);
-
-        if index >= blob.len() {
-            return 0;
-        }
+        };
 
         blob[index] as INT
     }
@@ -218,15 +212,9 @@ pub mod blob_functions {
     /// print(b);           // prints "[4202000405]"
     /// ```
     pub fn set(blob: &mut Blob, index: INT, value: INT) {
-        if blob.is_empty() {
+        let Some(index) = calc_index(blob.len(), index, true) else {
             return;
-        }
-
-        let (index, ..) = calc_offset_len(blob.len(), index, 0);
-
-        if index >= blob.len() {
-            return;
-        }
+        };
 
         blob[index] = u8::try_from(value & 0x00ff).unwrap();
     }
