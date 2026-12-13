@@ -62,6 +62,10 @@ them in the Grain VM. See the [Grain `AGENTS.md`](src/grain/AGENTS.md).
   `cd codegen && cargo test --features metadata`.
 * For `no-std` changes, use the nightly compiler to build and test the sample:
   `cd no_std/no_std_test && cargo +nightly run`.
+* Cargo may fetch the optional `no-std-compat` GitLab dependency even when `no_std` is disabled.
+  If GitLab is unreachable, run non-`no_std` checks in a temporary repository copy with the
+  dependency's GitLab `git` source removed from `Cargo.toml`, retaining its crates.io version
+  and features. Do not commit this substitution or use it to validate `no_std`.
 * Check additional feature combinations related to the change, especially combinations involving `no_index` `no_object`, `no_float`, `no_closure`, `no_std`, `no_ast`, `grain`, and optional APIs. The CI workflows contain broader feature matrices.
 * Use the `internals` feature when running Grain tests as many of them depend on internal APIs.
 * Avoid running doc-tests as much as possible - doc-tests take a long time to complete - run `cargo test --tests` to skip them unless it is relevant to the change.
