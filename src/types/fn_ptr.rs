@@ -53,25 +53,26 @@ impl fmt::Display for FnPtrType {
 }
 
 impl FnPtrType {
-    /// Get a shared reference to the script-defined function in the [`GlobalRuntimeState`][crate::eval::GlobalRuntimeState]
-    /// if one is linked to this [`FnPtr`].
+    /// Get a shared reference to the script-defined function in the captured environment or
+    /// [`GlobalRuntimeState`][crate::eval::GlobalRuntimeState] if one is linked to this [`FnPtr`].
     #[cfg(not(feature = "no_function"))]
     #[inline]
     #[must_use]
     pub(crate) fn get_linked_script<'a>(
         &self,
         global: &'a crate::eval::GlobalRuntimeState,
+        env: Option<&'a crate::func::EncapsulatedEnviron>,
         num_args: usize,
     ) -> Option<(
         &'a Shared<crate::func::ScriptFuncDef>,
         Option<&'a Shared<crate::func::EncapsulatedEnviron>>,
     )> {
         match self {
-            Self::Script { num_params, hash }
-                if *num_params == num_args && !global.lib.is_empty() =>
-            {
-                global.lib[0].get_script_fn_by_hash(*hash)
-            }
+            Self::Script { num_params, hash } if *num_params == num_args => env
+                .into_iter()
+                .flat_map(|env| env.lib.iter().rev())
+                .chain(global.lib.first())
+                .find_map(|module| module.get_script_fn_by_hash(*hash)),
             _ => None,
         }
     }
@@ -453,7 +454,9 @@ impl FnPtr {
         }
 
         #[cfg(not(feature = "no_function"))]
-        let linked_script = self.typ.get_linked_script(global, arg_values.len());
+        let linked_script =
+            self.typ
+                .get_linked_script(global, self.env.as_deref(), arg_values.len());
 
         match self.typ {
             // Linked to scripted function

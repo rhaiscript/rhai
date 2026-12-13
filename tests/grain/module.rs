@@ -207,6 +207,56 @@ fn grain_fn_ptr_callbacks_and_closures() {
     assert_eq!(items, vec![6, 7, 8]);
 }
 
+#[test]
+#[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_object"))]
+#[cfg(not(feature = "no_closure"))]
+fn grain_module_closure_environment_wins_name_collision() {
+    use rhai::grain::Vm;
+
+    let mut engine = corpus::engine();
+    let source = |amount: INT| {
+        format!(
+            r#"
+                fn helper(n) {{ n + {amount} }}
+                fn resource(offset) {{
+                    #{{ get: |n| helper(n) + offset }}
+                }}
+            "#
+        )
+    };
+
+    let modules: Vec<_> = [10, 20]
+        .into_iter()
+        .map(|amount| {
+            let ast = engine.compile(source(amount)).unwrap();
+            let program = Compiler::new().compile(&ast);
+            Module::eval_grain_as_new(Scope::new(), program, &engine).unwrap()
+        })
+        .collect();
+    engine.register_static_module("first_static", modules[0].clone().into());
+    engine.register_static_module("second_static", modules[1].clone().into());
+    let mut resolver = StaticModuleResolver::new();
+    resolver.insert("first", modules[0].clone());
+    resolver.insert("second", modules[1].clone());
+    engine.set_module_resolver(resolver);
+
+    for (expression, expected) in [
+        ("first_static::resource(30).get(1)", 41),
+        ("second_static::resource(30).get(1)", 51),
+        (r#"import "first" as first; first::resource(30).get(1)"#, 41),
+        (r#"import "second" as second; second::resource(30).get(1)"#, 51),
+    ] {
+        let script = format!("{} fn local(offset) {{ #{{ get: |n| helper(n) + offset }} }} {expression}", source(90));
+        let ast = engine.compile(&script).unwrap();
+        let walked = engine.eval_ast::<INT>(&ast).unwrap();
+        let program = Compiler::new().compile(&ast).into_shared();
+        let grain = Vm::new(&engine).eval_with_callbacks(&mut Scope::new(), &program).unwrap().cast::<INT>();
+        assert_eq!(walked, expected, "walker: {script}");
+        assert_eq!(grain, walked, "grain: {script}");
+    }
+}
+
 /// A Grain module looks its functions up in the program when they are called,
 /// so a lookup has to find what registering them would have found: the public
 /// ones under their qualified names, and none of the private ones.
