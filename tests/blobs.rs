@@ -33,6 +33,32 @@ fn test_blobs() {
     assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "x[2] = 999; x").unwrap(), [1, 2, 0xe7]);
 }
 
+#[test]
+fn test_blobs_empty_inclusive_range() {
+    let engine = Engine::new();
+
+    // An inclusive range with end < start is empty, same as `3..3`
+    assert_eq!(engine.eval::<Blob>("let x = blob(5, 7); extract(x, 3..=2)").unwrap(), Blob::new());
+    assert_eq!(engine.eval::<Blob>("let x = blob(5, 7); extract(x, 3..=3)").unwrap(), [7]);
+    assert_eq!(engine.eval::<Blob>("let x = blob(5, 7); drain(x, 3..=2); x").unwrap(), [7, 7, 7, 7, 7]);
+    assert_eq!(engine.eval::<INT>("let x = blob(5, 7); splice(x, 3..=2, blob(2, 1)); len(x)").unwrap(), 7);
+    assert!(engine.eval::<bool>("let x = blob(5, 7); let y = x; retain(x, 3..=2); retain(y, 3..3); x == y").unwrap());
+    assert_eq!(engine.eval::<INT>("let x = blob(5, 7); parse_le_int(x, 3..=2)").unwrap(), 0);
+    assert_eq!(engine.eval::<INT>("let x = blob(5, 7); parse_be_int(x, 3..=2)").unwrap(), 0);
+    assert_eq!(engine.eval::<Blob>("let x = blob(5, 7); write_le(x, 3..=2, 0); x").unwrap(), [7, 7, 7, 7, 7]);
+    assert_eq!(engine.eval::<Blob>("let x = blob(5, 7); write_be(x, 3..=2, 0); x").unwrap(), [7, 7, 7, 7, 7]);
+    assert_eq!(engine.eval::<Blob>(r#"let x = blob(5, 7); write_utf8(x, 3..=2, "abc"); x"#).unwrap(), [7, 7, 7, 7, 7]);
+    assert_eq!(engine.eval::<Blob>(r#"let x = blob(5, 7); write_ascii(x, 3..=2, "abc"); x"#).unwrap(), [7, 7, 7, 7, 7]);
+
+    #[cfg(not(feature = "no_float"))]
+    {
+        assert_eq!(engine.eval::<rhai::FLOAT>("let x = blob(5, 7); parse_le_float(x, 3..=2)").unwrap(), 0.0);
+        assert_eq!(engine.eval::<rhai::FLOAT>("let x = blob(5, 7); parse_be_float(x, 3..=2)").unwrap(), 0.0);
+        assert_eq!(engine.eval::<Blob>("let x = blob(5, 7); write_le(x, 3..=2, 1.5); x").unwrap(), [7, 7, 7, 7, 7]);
+        assert_eq!(engine.eval::<Blob>("let x = blob(5, 7); write_be(x, 3..=2, 1.5); x").unwrap(), [7, 7, 7, 7, 7]);
+    }
+}
+
 #[cfg(not(feature = "only_i32"))]
 #[test]
 fn test_blobs_parse() {

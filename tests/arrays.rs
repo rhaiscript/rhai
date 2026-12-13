@@ -140,6 +140,20 @@ fn test_arrays() {
     assert_eq!(array.len(), 4);
 }
 
+#[test]
+fn test_arrays_empty_inclusive_range() {
+    let engine = Engine::new();
+
+    // An inclusive range with end < start is empty, same as `3..3`
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; extract(y, 3..=2)").unwrap().into_typed_array::<INT>().unwrap(), vec![] as Vec<INT>);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; extract(y, 0..=-1)").unwrap().into_typed_array::<INT>().unwrap(), vec![] as Vec<INT>);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; extract(y, 3..=3)").unwrap().into_typed_array::<INT>().unwrap(), vec![4]);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; drain(y, 3..=2)").unwrap().into_typed_array::<INT>().unwrap(), vec![] as Vec<INT>);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; drain(y, 3..=2); y").unwrap().into_typed_array::<INT>().unwrap(), vec![1, 2, 3, 4, 5]);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; splice(y, 3..=2, [9]); y").unwrap().into_typed_array::<INT>().unwrap(), vec![1, 2, 3, 9, 4, 5]);
+    assert!(engine.eval::<bool>("let x = [1, 2, 3, 4, 5]; let y = x; retain(x, 3..=2); retain(y, 3..3); x == y").unwrap());
+}
+
 #[cfg(not(feature = "no_float"))]
 #[cfg(not(feature = "no_object"))]
 #[test]
