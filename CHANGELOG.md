@@ -36,6 +36,7 @@ Bug fixes
 * The optimizer now only joins strings, characters and integers into an interpolated string (the last two unless `to_string` is overridden). Other constant values are printed with `to_string` at runtime, as without optimization, so `` `${[1, 'c']}` `` gives `[1, c]` at every optimization level and an overridden `to_string` is used (thanks [`@bardrop`](https://github.com/bardrop) [`#1234`](https://github.com/rhaiscript/rhai/pull/1234)).
 * `a ?? b` no longer returns `false` instead of `()` when both sides are `()` after optimization (e.g. two missing properties of a constant object map) (thanks [`@tomaionescu`](https://github.com/tomaionescu) [`#1237`](https://github.com/rhaiscript/rhai/pull/1237)).
 * A `while` condition that is optimized to `()` (e.g. a missing property of a constant object map) now raises a type error, as without optimization, instead of running as an endless `loop` (thanks [`@tomaionescu`](https://github.com/tomaionescu) [`#1237`](https://github.com/rhaiscript/rhai/pull/1237)).
+* `get` and `set` on an array or BLOB no longer read or change the first item when the index is before the start (e.g. `[1, 2, 3].get(-4)`). `get` now returns `()` (zero for a BLOB) and `set` does nothing, as documented and as for strings (thanks [`@bardrop`](https://github.com/bardrop) [`#1247`](https://github.com/rhaiscript/rhai/pull/1247)).
 
 Enhancements
 ------------

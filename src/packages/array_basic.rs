@@ -85,15 +85,9 @@ pub mod array_functions {
     /// print(x.get(99));       // prints empty (for '()')
     /// ```
     pub fn get(array: &mut Array, index: INT) -> Dynamic {
-        if array.is_empty() {
+        let Some(index) = calc_index(array.len(), index, true) else {
             return Dynamic::UNIT;
-        }
-
-        let (index, ..) = calc_offset_len(array.len(), index, 0);
-
-        if index >= array.len() {
-            return Dynamic::UNIT;
-        }
+        };
 
         array[index].clone()
     }
@@ -121,15 +115,9 @@ pub mod array_functions {
     /// print(x);           // prints "[0, 2, 3]"
     /// ```
     pub fn set(array: &mut Array, index: INT, value: Dynamic) {
-        if array.is_empty() {
+        let Some(index) = calc_index(array.len(), index, true) else {
             return;
-        }
-
-        let (index, ..) = calc_offset_len(array.len(), index, 0);
-
-        if index >= array.len() {
-            return;
-        }
+        };
 
         array[index] = value;
     }
