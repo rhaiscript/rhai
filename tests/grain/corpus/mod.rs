@@ -627,6 +627,9 @@ pub const CASES: &[Case] = &[
     // capture to catch it.
     case("closure_shared_write", "let x = 1; let r = 0; { let f = || x; x = 42; r = f.call(); } r"),
     case("closure_shared_op_assign", "let x = 1; let r = 0; { let f = || x; x += 41; r = f.call(); } r"),
+    // A `let` that shadows a captured variable in the same block reuses its
+    // slot, but it is a new variable: the closure keeps seeing the old one.
+    case("closure_capture_survives_shadowing", "let x = 1; let f = || x; let x = 2; x = 3; f.call() * 10 + x"),
     // The same cell as the root of a chain. `get_indexed_mut` refuses a shared
     // value outright, so walking one takes the host down rather than returning
     // an error (`eval/chaining.rs:461`).

@@ -3845,14 +3845,19 @@ impl<'e> Vm<'e> {
                     if index >= scope.len() {
                         return Err(malformed(format!("local slot {slot} is out of scope")));
                     }
-                    let mut value = self.pop()?;
+                    // Flattened, as Rhai flattens a declaration's initializer.
+                    let mut value = self.pop()?.flatten();
                     value.set_access_mode(if tag == code::tag::STORE_CONST {
                         AccessMode::ReadOnly
                     } else {
                         AccessMode::ReadWrite
                     });
-                    // Through the cell, not over it — see `place`.
-                    *place(scope.get_mut_by_index(index), "", pos())? = value;
+                    // This is a `let` that reuses the slot of a variable it
+                    // shadows, so it replaces the old variable, cell and all,
+                    // as Rhai does. Writing through the cell (see `place`)
+                    // would hand the new value to every closure that captured
+                    // the old variable.
+                    *scope.get_mut_by_index(index) = value;
                 }
 
                 code::tag::LOAD_NAMED | code::tag::LOAD_SHARED_NAMED => {
