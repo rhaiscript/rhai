@@ -1579,9 +1579,22 @@ impl<'e> Vm<'e> {
             };
 
         let curried = pointer.curry().len();
-        let function = program
-            .function_named(pointer.fn_name(), curried + args.len())
-            .map(|f| (f.params.clone(), f.chunk));
+        #[cfg(not(feature = "no_function"))]
+        let linked = pointer.env.as_deref().map_or(false, |env| {
+            pointer
+                .typ
+                .get_linked_script(&self.global, Some(env), curried + args.len())
+                .is_some()
+        });
+        #[cfg(feature = "no_function")]
+        let linked = false;
+        let function = if linked {
+            None
+        } else {
+            program
+                .function_named(pointer.fn_name(), curried + args.len())
+                .map(|f| (f.params.clone(), f.chunk))
+        };
 
         let result = if let Some((params, chunk)) = function {
             let at = self.stack.len();
@@ -2342,9 +2355,22 @@ impl<'e> Vm<'e> {
         // A receiver does not change which function a pointer names, only what
         // the callee's `this` is: Rhai keys its own script pointers on the
         // declared parameter count alone, and binds the receiver alongside them.
-        let function = program
-            .function_named(pointer.fn_name(), curried + taken)
-            .map(|f| (f.params.clone(), f.chunk));
+        #[cfg(not(feature = "no_function"))]
+        let linked = pointer.env.as_deref().map_or(false, |env| {
+            pointer
+                .typ
+                .get_linked_script(&self.global, Some(env), curried + taken)
+                .is_some()
+        });
+        #[cfg(feature = "no_function")]
+        let linked = false;
+        let function = if linked {
+            None
+        } else {
+            program
+                .function_named(pointer.fn_name(), curried + taken)
+                .map(|f| (f.params.clone(), f.chunk))
+        };
 
         // Bound once, whichever path takes it. Curried values are spliced in
         // above `at`, so the receiver's index is unaffected either way.

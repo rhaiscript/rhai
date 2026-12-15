@@ -588,6 +588,211 @@ fn test_module_closure_keeps_imports() {
 }
 
 #[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_closure"))]
+#[cfg(not(feature = "no_object"))]
+#[test]
+fn test_module_map_closure_method() {
+    let mut engine = Engine::new();
+    let ast = engine
+        .compile(
+            "
+                fn resource() { #{ get: |n| n } }
+                fn captured_resource() {
+                    let offset = 40;
+                    #{ value: 1, get: |n| offset + this.value + n }
+                }
+            ",
+        )
+        .unwrap();
+    let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap();
+
+    engine.register_static_module("m", module.clone().into());
+    let mut resolver = StaticModuleResolver::new();
+    resolver.insert("m", module);
+    engine.set_module_resolver(resolver);
+
+    for prefix in ["", r#"import "m" as m;"#] {
+        for (script, expected) in [
+            ("m::resource().get(1)", 1),
+            ("let obj = m::resource(); obj.get(1)", 1),
+            ("m::resource().get.call(1)", 1),
+            ("call(m::resource().get, 1)", 1),
+            ("m::captured_resource().get(1)", 42),
+            ("let obj = m::captured_resource(); obj.get(1)", 42),
+            ("let obj = m::captured_resource(); obj.call(obj.get, 1)", 42),
+        ] {
+            assert_eq!(engine.eval::<INT>(&format!("{prefix} {script}")).unwrap(), expected, "{prefix} {script}");
+        }
+    }
+}
+
+#[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_object"))]
+#[test]
+fn test_module_closures_in_constant_containers() {
+    let mut engine = Engine::new();
+    #[cfg(not(feature = "unchecked"))]
+    engine.set_max_expr_depths(64, 64);
+    #[cfg(not(feature = "no_optimize"))]
+    let levels = [rhai::OptimizationLevel::None, rhai::OptimizationLevel::Simple, rhai::OptimizationLevel::Full];
+    #[cfg(feature = "no_optimize")]
+    let levels = [()];
+
+    for level in levels {
+        #[cfg(not(feature = "no_optimize"))]
+        engine.set_optimization_level(level);
+        #[cfg(feature = "no_optimize")]
+        let _ = level;
+
+        let ast = engine
+            .compile(
+                "
+                    fn helper(n) { n + 40 }
+                    fn identity(x) { x }
+                    fn direct() { #{ get: |n| helper(n) } }
+                    fn nested() { #{ inner: #{ get: |n| helper(n) }, value: 1 } }
+                    fn constant() { const obj = #{ get: |n| helper(n) }; obj }
+                    fn constant_fn() { const f = |n| helper(n); #{ get: f } }
+                    fn argument() { identity(#{ get: |n| helper(n) }) }
+                    fn curried() { (|obj, n| obj.get(n)).curry(#{ get: |n| helper(n) }) }
+                ",
+            )
+            .unwrap();
+        let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap();
+        engine.register_static_module("closure_test", module.into());
+
+        for script in [
+            "closure_test::direct().get(2)",
+            "closure_test::nested().inner.get(2)",
+            "closure_test::constant().get(2)",
+            "closure_test::constant_fn().get(2)",
+            "closure_test::argument().get(2)",
+            "closure_test::curried().call(2)",
+        ] {
+            assert_eq!(engine.eval::<INT>(script).unwrap(), 42, "{script}");
+        }
+
+        #[cfg(not(feature = "no_index"))]
+        {
+            let ast = engine
+                .compile(
+                    "
+                        fn helper(n) { n + 40 }
+                        fn nested() { #{ items: [#{ get: |n| helper(n) }] } }
+                        fn array() { [|n| helper(n)] }
+                    ",
+                )
+                .unwrap();
+            let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap();
+            engine.register_static_module("array_test", module.into());
+            for script in ["array_test::nested().items[0].get(2)", "array_test::array()[0].call(2)"] {
+                assert_eq!(engine.eval::<INT>(script).unwrap(), 42, "{script}");
+            }
+        }
+    }
+}
+
+#[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_object"))]
+#[cfg(not(feature = "no_closure"))]
+#[test]
+fn test_module_closure_environment_isolation() {
+    let mut engine = Engine::new();
+    #[cfg(not(feature = "unchecked"))]
+    engine.set_max_expr_depths(64, 64);
+    engine.register_fn("invoke", |context: rhai::NativeCallContext, f: rhai::FnPtr, n: INT| f.call_within_context::<INT>(&context, (n,)));
+
+    #[cfg(not(feature = "no_optimize"))]
+    let levels = [rhai::OptimizationLevel::None, rhai::OptimizationLevel::Simple, rhai::OptimizationLevel::Full];
+    #[cfg(feature = "no_optimize")]
+    let levels = [()];
+
+    for level in levels {
+        #[cfg(not(feature = "no_optimize"))]
+        engine.set_optimization_level(level);
+        #[cfg(feature = "no_optimize")]
+        let _ = level;
+
+        let mut resolver = StaticModuleResolver::new();
+        let mut module_a = Module::new();
+        module_a.set_var("VALUE", 10 as INT);
+        resolver.insert("dep_a", module_a);
+        let mut module_b = Module::new();
+        module_b.set_var("VALUE", 20 as INT);
+        resolver.insert("dep_b", module_b);
+        engine.set_module_resolver(resolver);
+
+        let make_module = |name| {
+            let ast = engine
+                .compile(format!(
+                    r#"
+                        import "{name}" as dep;
+                        fn helper(n) {{ n + dep::VALUE }}
+                        fn resource(offset) {{
+                            #{{ value: 1, get: |n| helper(n) + offset + this.value }}
+                        }}
+                        fn callback(offset) {{ #{{ get: |n| helper(n) + offset }} }}
+                        fn mutable() {{ #{{ value: 40, inc: |n| this.value += n }} }}
+                    "#
+                ))
+                .unwrap();
+            Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap()
+        };
+        let a = make_module("dep_a");
+        let b = make_module("dep_b");
+        engine.register_static_module("first", a.clone().into());
+        engine.register_static_module("second", b.clone().into());
+        let mut resolver = StaticModuleResolver::new();
+        resolver.insert("a", a);
+        resolver.insert("b", b);
+        engine.set_module_resolver(resolver);
+
+        for imports in ["", r#"import "a" as first; import "b" as second;"#] {
+            for (expr, expected) in [
+                ("first::resource(30).get(1)", 42),
+                ("second::resource(30).get(1)", 52),
+                ("let a = first::resource(30); let b = second::resource(30); a.get(1) + b.get(1)", 94),
+                ("let a = first::resource(30); a.call(a.get, 1)", 42),
+                ("first::callback(30).get.call(1)", 41),
+                ("call(second::callback(30).get, 1)", 51),
+                ("invoke(first::callback(30).get, 1)", 41),
+                ("let a = first::mutable(); a.inc(2); a.value", 42),
+            ] {
+                let script = format!("fn helper(n) {{ n + 90 }} {imports} {expr}");
+                assert_eq!(engine.eval::<INT>(&script).unwrap(), expected, "{script}");
+            }
+        }
+    }
+}
+
+#[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_object"))]
+#[cfg(not(feature = "no_closure"))]
+#[test]
+fn test_prebound_fn_ptr_keeps_its_environment() {
+    let mut engine = Engine::new();
+    let inner_ast = engine.compile("fn helper(n) { n + 10 } fn make() { |offset, n| helper(n) + offset }").unwrap();
+    let module = Module::eval_ast_as_new(Scope::new(), &inner_ast, &engine).unwrap();
+    engine.register_static_module("inner", module.into());
+
+    let callback = engine.eval::<rhai::FnPtr>("inner::make().curry(0)").unwrap();
+    let mut scope = Scope::new();
+    scope.push_constant("callback", callback);
+
+    let ast = engine
+        .compile_with_scope(
+            &scope,
+            "
+                fn helper(n) { n + 100 }
+                let obj = #{ get: callback };
+                obj.get(1)
+            ",
+        )
+        .unwrap();
+    assert_eq!(engine.eval_ast_with_scope::<INT>(&mut scope, &ast).unwrap(), 11);
+}
+
+#[cfg(not(feature = "no_function"))]
 #[test]
 fn text_module_constant_store() {
     let mut engine = Engine::new();
