@@ -143,3 +143,21 @@ fn test_binary_ops_null_coalesce() {
     #[cfg(not(feature = "no_object"))]
     engine.eval::<()>("const C = #{ a: 1 }; C.b ?? C.c").unwrap();
 }
+
+#[cfg(not(feature = "only_i32"))]
+#[cfg(not(feature = "only_i64"))]
+#[cfg(not(feature = "unchecked"))]
+#[test]
+fn test_binary_ops_shift_unsigned() {
+    let engine = Engine::new();
+    let mut scope = rhai::Scope::new();
+    scope.push("x", 0x80_u8);
+    scope.push("y", u64::MAX);
+    scope.push("z", -128_i8);
+
+    assert_eq!(engine.eval_with_scope::<u8>(&mut scope, "x >> 8").unwrap(), 0);
+    assert_eq!(engine.eval_with_scope::<u8>(&mut scope, "x << -8").unwrap(), 0);
+    assert_eq!(engine.eval_with_scope::<u64>(&mut scope, "y >> 64").unwrap(), 0);
+    assert_eq!(engine.eval_with_scope::<u64>(&mut scope, "y >> 9999999999").unwrap(), 0);
+    assert_eq!(engine.eval_with_scope::<i8>(&mut scope, "z >> 8").unwrap(), -1);
+}

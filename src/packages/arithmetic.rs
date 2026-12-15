@@ -101,14 +101,16 @@ macro_rules! gen_arithmetic_functions {
                     }
                 }
                 #[rhai_fn(name = ">>")]
+                #[allow(unused_comparisons)] // `x < 0` is always false for unsigned types
                 pub fn shift_right(x: $arg_type, y: INT) -> $arg_type {
                     if cfg!(not(feature = "unchecked")) {
+                        // Shifting out all the bits leaves only the sign bits: -1 (all ones) if negative, else zero
                         if cfg!(not(feature = "only_i32")) && y > (u32::MAX as INT) {
-                            x.wrapping_shr(u32::MAX)
+                            if x < 0 { !0 } else { 0 }
                         } else if y < 0 {
                             shift_left(x, y.checked_abs().unwrap_or(INT::MAX))
                         } else {
-                            x.checked_shr(u32::try_from(y).unwrap()).unwrap_or_else(|| x.wrapping_shr(u32::MAX))
+                            x.checked_shr(u32::try_from(y).unwrap()).unwrap_or_else(|| if x < 0 { !0 } else { 0 })
                         }
                     } else if y < 0 {
                         x << -y
