@@ -33,43 +33,8 @@ use std::{
 
 pub type ParseResult<T> = Result<T, ParseError>;
 
-/// Script-defined functions parsed so far, keyed by function hash, plus an index of their names.
-///
-/// Every variable access asks whether its name is that of a function. Scanning all functions to
-/// answer takes quadratic time on scripts with many functions.
-///
-/// Functions can be added but not removed, so the two collections cannot go out of step.
 #[cfg(not(feature = "no_function"))]
-#[derive(Debug, Default)]
-pub struct FnLib {
-    functions: StraightHashMap<Shared<ScriptFuncDef>>,
-    names: std::collections::BTreeSet<ImmutableString>,
-}
-
-#[cfg(not(feature = "no_function"))]
-impl FnLib {
-    /// Add a function, replacing any existing one with the same hash.
-    fn insert(&mut self, hash: u64, func: Shared<ScriptFuncDef>) {
-        self.names.insert(func.name.clone());
-        self.functions.insert(hash, func);
-    }
-    /// Is there a function with this hash?
-    fn contains_hash(&self, hash: u64) -> bool {
-        self.functions.contains_key(&hash)
-    }
-    /// Is there a function with this name, regardless of its number of parameters?
-    fn contains_name(&self, name: &str) -> bool {
-        self.names.contains(name)
-    }
-    /// Number of functions.
-    fn len(&self) -> usize {
-        self.functions.len()
-    }
-    /// Iterate all functions.
-    fn values(&self) -> impl Iterator<Item = &Shared<ScriptFuncDef>> {
-        self.functions.values()
-    }
-}
+type FnLib = StraightHashMap<Shared<ScriptFuncDef>>;
 
 /// Invalid variable name that acts as a search barrier in a [`Scope`].
 const SCOPE_SEARCH_BARRIER_MARKER: &str = "$ BARRIER $";
@@ -582,30 +547,24 @@ impl Engine {
     /// The return value is the offset to be deducted from `ParseState::stack::len()`,
     /// i.e. the top element of [`ParseState`]'s variables stack is offset 1.
     ///
-    /// # Return value: `(index, is_func_name)`
+    /// # Return value
     ///
-    /// * `index`: [`None`] when the variable name is not found in the `stack`,
-    ///            otherwise the index value.
-    ///
-    /// * `is_func_name`: `true` if the variable is actually the name of a function
-    ///                   (in which case it will be converted into a function pointer).
+    /// [`None`] when the variable name is not found in the `stack`, otherwise the index value.
     #[must_use]
     fn access_var(
         &self,
         state: &mut ParseState,
         name: &str,
         _pos: Position,
-    ) -> (Option<NonZeroUsize>, bool) {
+    ) -> Option<NonZeroUsize> {
         let (index, hit_barrier) = state.find_var(name);
-
-        #[cfg(not(feature = "no_function"))]
-        let is_func_name = state.lib.contains_name(name);
-        #[cfg(feature = "no_function")]
-        let is_func_name = false;
 
         #[cfg(not(feature = "no_closure"))]
         if state.allow_capture {
-            if !is_func_name && index == 0 && !state.external_vars.iter().any(|v| v.name == name) {
+            if index == 0
+                && !state.external_vars.iter().any(|v| v.name == name)
+                && !Self::is_func_name(state, name)
+            {
                 let name = self.get_interned_string(name);
                 state.external_vars.push(Ident { name, pos: _pos });
             }
@@ -613,9 +572,23 @@ impl Engine {
             state.allow_capture = true;
         }
 
-        let index = (!hit_barrier).then(|| NonZeroUsize::new(index)).flatten();
+        (!hit_barrier).then(|| NonZeroUsize::new(index)).flatten()
+    }
 
-        (index, is_func_name)
+    /// Is this name that of a script-defined function parsed so far
+    /// (in which case a variable of this name will be converted into a function pointer)?
+    ///
+    /// This scans all functions, so call it only when the answer matters.
+    #[inline]
+    #[must_use]
+    fn is_func_name(state: &ParseState, name: &str) -> bool {
+        #[cfg(not(feature = "no_function"))]
+        return state.lib.values().any(|f| f.name == name);
+        #[cfg(feature = "no_function")]
+        {
+            let _ = (state, name);
+            false
+        }
     }
 
     /// Convert a [`Variable`][Expr::Variable] into a [`Property`][Expr::Property].
@@ -1641,15 +1614,15 @@ impl Engine {
                     }
                     // Normal variable access
                     _ => {
-                        let (index, is_func) = self.access_var(state, &s, settings.pos);
+                        let index = self.access_var(state, &s, settings.pos);
 
                         if !options.contains(ChainingFlags::PROPERTY)
-                            && !is_func
                             && index.is_none()
                             && settings.has_option(LangOptions::STRICT_VAR)
                             && !state
                                 .external_constants
                                 .map_or(false, |scope| scope.contains(&s))
+                            && !Self::is_func_name(state, &s)
                         {
                             return Err(
                                 PERR::VariableUndefined(s.to_string()).into_err(settings.pos)
@@ -3484,7 +3457,7 @@ impl Engine {
                             .as_ref()
                             .map_or(hash, |typ| crate::calc_typed_method_hash(hash, typ));
 
-                        if state.lib.contains_hash(hash) {
+                        if state.lib.contains_key(&hash) {
                             return Err(PERR::FnDuplicatedDefinition(
                                 f.name.to_string(),
                                 f.params.len(),
@@ -3840,9 +3813,11 @@ impl Engine {
                 .iter()
                 .cloned()
                 .map(|Ident { name, pos }| {
-                    let (index, is_func) = self.access_var(state, &name, pos);
+                    let index = self.access_var(state, &name, pos);
                     let idx = match index {
-                        Some(n) if !is_func => u8::try_from(n.get()).ok().and_then(NonZeroU8::new),
+                        Some(n) if !Self::is_func_name(state, &name) => {
+                            u8::try_from(n.get()).ok().and_then(NonZeroU8::new)
+                        }
                         _ => None,
                     };
                     #[cfg(not(feature = "no_module"))]
@@ -3874,7 +3849,7 @@ impl Engine {
             externals
                 .into_iter()
                 .map(|var| {
-                    let (index, _) = self.access_var(state, &var.name, var.pos);
+                    let index = self.access_var(state, &var.name, var.pos);
                     (var, index)
                 })
                 .collect::<FnArgsVec<_>>()
@@ -4044,15 +4019,15 @@ impl Engine {
 
         #[cfg(not(feature = "no_closure"))]
         for Ident { name, pos } in &_externals {
-            let (index, is_func) = self.access_var(state, name, *pos);
+            let index = self.access_var(state, name, *pos);
 
-            if !is_func
-                && index.is_none()
+            if index.is_none()
                 && !settings.has_flag(ParseSettingFlags::CLOSURE_SCOPE)
                 && settings.has_option(LangOptions::STRICT_VAR)
                 && !state
                     .external_constants
                     .map_or(false, |scope| scope.contains(name))
+                && !Self::is_func_name(state, name)
             {
                 // If the parent scope is not inside another capturing closure
                 // then we can conclude that the captured variable doesn't exist.
