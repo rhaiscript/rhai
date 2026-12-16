@@ -41,6 +41,7 @@ Bug fixes
 * In Rhai Grain, a `let` that shadows a variable captured by a closure in the same block no longer writes its value into the captured variable, so the closure keeps seeing the old one (e.g. `let x = 1; let f = || x; let x = 2; f.call()` now returns `1`, not `2`) (thanks [`@TheeCoderAhmed`](https://github.com/TheeCoderAhmed) [`#1248`](https://github.com/rhaiscript/rhai/pull/1248)).
 * `retain` on an array or BLOB now removes and returns every item when the portion to keep is empty, as documented (e.g. `x.retain(2, 0)`, `x.retain(3..3)`, or a start past the end for arrays). Previously it removed nothing and returned an empty array or BLOB (thanks [`@bardrop`](https://github.com/bardrop) [`#1255`](https://github.com/rhaiscript/rhai/pull/1255)).
 * `range` with a step no longer drops its last value when stepping past it overflows the number type. Previously `range(9223372036854775805, 9223372036854775807, 100)` was empty and `range(9223372036854775800, 9223372036854775807, 3)` stopped at `9223372036854775803` (thanks [`@tonycoder-hub`](https://github.com/tonycoder-hub)).
+* The variables of a `for` loop (including the counter) and of a `catch` block are no longer replaced by same-named outer constants during optimization, so `const x = 10; for x in 0..3 { s += x }` adds 0, 1 and 2 instead of 10 three times (thanks [`@alex00010`](https://github.com/alex00010) [`#1251`](https://github.com/rhaiscript/rhai/pull/1251)).
 
 New features
 ------------
