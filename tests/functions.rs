@@ -856,3 +856,43 @@ fn test_functions_clone_filtered() {
     let merged = engine.compile("1").unwrap().merge_filtered(&ast, |_, _, _, _, params| params == 1);
     assert_eq!(names(&merged), ["drop/1", "keep/1"]);
 }
+
+/// Under strict variables mode, an undefined variable is accepted only if it is the name of a
+/// function which has already been parsed, wherever the access is.
+#[test]
+fn test_functions_name_as_variable() {
+    let mut engine = Engine::new();
+    engine.set_strict_variables(true);
+
+    let accepted = |script: &str| match engine.compile(script) {
+        Ok(_) => true,
+        Err(err) => {
+            assert!(matches!(*err.0, ParseErrorType::VariableUndefined(ref name) if name == "foo"), "{}: {:?}", script, err);
+            false
+        }
+    };
+
+    // Any number of parameters, overloaded or not
+    assert!(accepted("fn foo() { 42 } foo"));
+    assert!(accepted("fn foo(a, b) { a + b } foo"));
+    assert!(accepted("fn foo() { 1 } fn foo(x) { x } foo"));
+    // Not defined, or only defined later
+    assert!(!accepted("foo"));
+    assert!(!accepted("foo; fn foo() { 42 }"));
+    // Only the full name counts
+    assert!(!accepted("fn foo2() { 42 } fn fo() { 42 } foo"));
+
+    // Inside another function
+    assert!(accepted("fn foo() { 42 } fn bar() { foo }"));
+    assert!(!accepted("fn bar() { foo } fn foo() { 42 }"));
+    // The function being parsed is not yet known inside its own body
+    assert!(!accepted("fn foo() { foo }"));
+
+    // Inside a closure, which must not capture the name as an external variable
+    #[cfg(not(feature = "no_closure"))]
+    {
+        assert!(accepted("fn foo() { 42 } let f = || foo;"));
+        assert!(accepted("fn foo() { 42 } fn bar() { let f = || foo; }"));
+        assert!(!accepted("let f = || foo; fn foo() { 42 }"));
+    }
+}
