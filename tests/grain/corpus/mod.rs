@@ -332,6 +332,7 @@ fn applies_to_this_build(name: &str) -> bool {
                 | "closure_call_on_this"
                 | "closure_capture_mutate"
                 | "closure_capture_read"
+                | "closure_capture_survives_shadowing"
                 | "closure_filter_binds_this"
                 | "closure_for_each_binds_this"
                 | "closure_in_filter"
