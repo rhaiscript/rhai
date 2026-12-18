@@ -324,7 +324,7 @@ fn test_for_overflow_last_step() {
 
     let run = |from: INT, to: INT, step: INT| {
         engine
-            .eval::<rhai::Array>(&format!("let a = []; for x in range({from}, {to}, {step}) {{ a.push(x); }} a"))
+            .eval::<rhai::Array>(&format!("let a = []; for x in range({from}, {to}, {step}) {{ a += x; }} a"))
             .unwrap()
             .into_iter()
             .map(|v| v.as_int().unwrap())
