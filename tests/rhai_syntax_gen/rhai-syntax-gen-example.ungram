@@ -1,0 +1,17 @@
+// Exercise alternatives, labeled groups, optional clauses and bounded repetition.
+Find = 'find' target:'$expr$' ('where' filter:'$expr$')? ('order' key:'$ident$'){1,3} mode:('ascending' | 'descending')
+
+// A fixed pattern for executing generated code against Rhai.
+Inspect = 'inspect' name:'$ident$' group:('(' input:'$expr$' ')') 'then' body:'$block$'
+
+// Separate rules that deliberately share a custom-syntax keyword.
+Lookup = 'command' 'lookup' value:'$expr$'
+Remove = 'command' 'remove' name:'$ident$'
+
+Marker = '@' name:'$ident$'
+
+Choose = 'choose' (name:'$ident$' | body:'$block$')
+Multi = 'multi' size:('small' | 'large') length:('short' | 'long')
+Select = 'select' (name:'$ident$' | '[' value:'$expr$' ']')
+Repeat = 'repeat' ('step'){0,2}
+UserRead = 'read_user' value:'$expr$'

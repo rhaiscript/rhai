@@ -49,3 +49,6 @@ mod grain {
     mod projection;
     mod scope;
 }
+
+#[cfg(not(feature = "no_custom_syntax"))]
+mod rhai_syntax_gen;

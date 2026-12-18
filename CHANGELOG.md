@@ -40,6 +40,11 @@ Bug fixes
 * `get` and `set` on an array or BLOB no longer read or change the first item when the index is before the start (e.g. `[1, 2, 3].get(-4)`). `get` now returns `()` (zero for a BLOB) and `set` does nothing, as documented and as for strings (thanks [`@bardrop`](https://github.com/bardrop) [`#1247`](https://github.com/rhaiscript/rhai/pull/1247)).
 * In Rhai Grain, a `let` that shadows a variable captured by a closure in the same block no longer writes its value into the captured variable, so the closure keeps seeing the old one (e.g. `let x = 1; let f = || x; let x = 2; f.call()` now returns `1`, not `2`) (thanks [`@TheeCoderAhmed`](https://github.com/TheeCoderAhmed) [`#1248`](https://github.com/rhaiscript/rhai/pull/1248)).
 
+New features
+------------
+
+* _Experimental_ custom syntax generator `rhai-syntax-gen` in `bin` to generate a custom syntax implementation from an EBNF grammar ([`#1254`](https://github.com/rhaiscript/rhai/pull/1254)).
+
 Enhancements
 ------------
 
