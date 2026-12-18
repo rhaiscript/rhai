@@ -2167,10 +2167,7 @@ impl<'e> Vm<'e> {
             let hash_var =
                 crate::calc_var_hash(namespace.split(crate::engine::NAMESPACE_SEPARATOR), name);
 
-            if let Some(mut target) = module
-                .get_qualified_var(hash_var)
-                .or_else(|| module.get_var(name))
-            {
+            if let Some(mut target) = module.get_qualified_var(hash_var) {
                 target.set_access_mode(crate::types::dynamic::AccessMode::ReadOnly);
                 return Ok(target);
             }
@@ -2257,6 +2254,23 @@ impl<'e> Vm<'e> {
         scope: &mut Scope,
         pos: Position,
     ) -> RhaiResultOf<()> {
+        #[cfg(not(feature = "no_module"))]
+        if let Some((namespace, var_name)) = names::split_qualified(name) {
+            let value = self.load_qualified_named(namespace, var_name, pos)?;
+            #[cfg(not(feature = "no_closure"))]
+            if value.is_shared() && !value.is_read_only() {
+                let mut value = value;
+                let mut target = place(&mut value, var_name, pos)?;
+                return self.store(program, op, &mut target, rhs, pos);
+            }
+            #[cfg(feature = "no_closure")]
+            let _ = value;
+            return Err(Box::new(EvalAltResult::ErrorAssignmentToConstant(
+                var_name.to_string(),
+                pos,
+            )));
+        }
+
         let constant = || {
             Box::new(EvalAltResult::ErrorAssignmentToConstant(
                 name.to_string(),
