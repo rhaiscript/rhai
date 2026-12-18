@@ -39,7 +39,7 @@ Bug fixes
 * A `while` condition that is optimized to `()` (e.g. a missing property of a constant object map) now raises a type error, as without optimization, instead of running as an endless `loop` (thanks [`@tomaionescu`](https://github.com/tomaionescu) [`#1237`](https://github.com/rhaiscript/rhai/pull/1237)).
 * `get` and `set` on an array or BLOB no longer read or change the first item when the index is before the start (e.g. `[1, 2, 3].get(-4)`). `get` now returns `()` (zero for a BLOB) and `set` does nothing, as documented and as for strings (thanks [`@bardrop`](https://github.com/bardrop) [`#1247`](https://github.com/rhaiscript/rhai/pull/1247)).
 * In Rhai Grain, a `let` that shadows a variable captured by a closure in the same block no longer writes its value into the captured variable, so the closure keeps seeing the old one (e.g. `let x = 1; let f = || x; let x = 2; f.call()` now returns `1`, not `2`) (thanks [`@TheeCoderAhmed`](https://github.com/TheeCoderAhmed) [`#1248`](https://github.com/rhaiscript/rhai/pull/1248)).
-* `retain` on an array or BLOB now removes and returns every item when the portion to keep is empty, as documented (e.g. `x.retain(2, 0)`, `x.retain(3..3)`, or a start past the end for arrays). Previously it removed nothing and returned an empty array or BLOB.
+* `retain` on an array or BLOB now removes and returns every item when the portion to keep is empty, as documented (e.g. `x.retain(2, 0)`, `x.retain(3..3)`, or a start past the end for arrays). Previously it removed nothing and returned an empty array or BLOB (thanks [`@bardrop`](https://github.com/bardrop) [`#1255`](https://github.com/rhaiscript/rhai/pull/1255)).
 
 New features
 ------------
