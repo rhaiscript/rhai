@@ -334,7 +334,7 @@ fn test_for_overflow_last_step() {
     assert_eq!(run(INT::MAX - 2, INT::MAX, 100), [INT::MAX - 2]);
     assert_eq!(run(INT::MAX - 7, INT::MAX, 3), [INT::MAX - 7, INT::MAX - 4, INT::MAX - 1]);
     assert_eq!(run(INT::MIN + 5, INT::MIN + 1, -3), [INT::MIN + 5, INT::MIN + 2]);
-    assert_eq!(run(INT::MAX - 2, 0, 100), []);
+    assert_eq!(run(INT::MAX - 2, 0, 100), [] as [INT; 0]);
 }
 
 #[test]

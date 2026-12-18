@@ -1,0 +1,15 @@
+// Generated callback stubs by rhai-syntax-gen.
+// This file is write-once: rerunning the generator never overwrites it.
+type RhaiResult = Result<Dynamic, Box<EvalAltResult>>;
+use renamed_rhai::{EvalContext, Dynamic, EvalAltResult};
+use crate::renamed_generated::{SyntaxCaptures, SyntaxCaptureValue, SyntaxBranch};
+
+pub fn handle_alias<'a>(
+    _context: &mut EvalContext,
+    captures: SyntaxCaptures<'a>,
+) -> RhaiResult {
+// TODO: implement `Alias` using captures.branch and captures.captures.
+let _ = (captures.branch, captures.captures);
+todo!("implement the alias callback")
+}
+

@@ -38,7 +38,13 @@ Bug fixes
 * `a ?? b` no longer returns `false` instead of `()` when both sides are `()` after optimization (e.g. two missing properties of a constant object map) (thanks [`@tomaionescu`](https://github.com/tomaionescu) [`#1237`](https://github.com/rhaiscript/rhai/pull/1237)).
 * A `while` condition that is optimized to `()` (e.g. a missing property of a constant object map) now raises a type error, as without optimization, instead of running as an endless `loop` (thanks [`@tomaionescu`](https://github.com/tomaionescu) [`#1237`](https://github.com/rhaiscript/rhai/pull/1237)).
 * `get` and `set` on an array or BLOB no longer read or change the first item when the index is before the start (e.g. `[1, 2, 3].get(-4)`). `get` now returns `()` (zero for a BLOB) and `set` does nothing, as documented and as for strings (thanks [`@bardrop`](https://github.com/bardrop) [`#1247`](https://github.com/rhaiscript/rhai/pull/1247)).
+* In Rhai Grain, a `let` that shadows a variable captured by a closure in the same block no longer writes its value into the captured variable, so the closure keeps seeing the old one (e.g. `let x = 1; let f = || x; let x = 2; f.call()` now returns `1`, not `2`) (thanks [`@TheeCoderAhmed`](https://github.com/TheeCoderAhmed) [`#1248`](https://github.com/rhaiscript/rhai/pull/1248)).
 * `range` with a step no longer drops its last value when stepping past it overflows the number type. Previously `range(9223372036854775805, 9223372036854775807, 100)` was empty and `range(9223372036854775800, 9223372036854775807, 3)` stopped at `9223372036854775803` (thanks [`@tonycoder-hub`](https://github.com/tonycoder-hub)).
+
+New features
+------------
+
+* _Experimental_ custom syntax generator `rhai-syntax-gen` in `bin` to generate a custom syntax implementation from an EBNF grammar ([`#1254`](https://github.com/rhaiscript/rhai/pull/1254)).
 
 Enhancements
 ------------

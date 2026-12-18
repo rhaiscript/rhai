@@ -158,7 +158,12 @@ pub enum Op {
         alias: u32,
     },
 
-    /// Pop and write into local slot `.0`, which must already exist.
+    /// Pop and declare a variable in local slot `slot`, which must already exist.
+    ///
+    /// Only emitted for a `let` or `const` that shadows a variable in the same
+    /// block and so reuses its slot. The old variable is replaced rather than
+    /// written through: a closure that captured it keeps its own cell. An
+    /// assignment, which does write through, is never compiled to this.
     StoreLocal {
         /// The slot index
         slot: u16,
