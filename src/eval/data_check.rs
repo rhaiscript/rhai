@@ -117,6 +117,79 @@ pub fn calc_data_sizes(value: &Dynamic, _top: bool) -> (usize, usize, usize) {
     }
 }
 
+/// Iteratively check that container nesting depth does not exceed `max_depth`.
+#[cfg(not(feature = "unchecked"))]
+fn check_container_depth(
+    value: &Dynamic,
+    max_depth: usize,
+    pos: Position,
+) -> Option<crate::RhaiError> {
+    #[cfg(all(feature = "no_index", feature = "no_object"))]
+    {
+        let _ = (value, max_depth, pos);
+        None
+    }
+    #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+    {
+        let mut stack: Vec<(&Dynamic, usize)> = match value.0 {
+            #[cfg(not(feature = "no_index"))]
+            Union::Array(..) => vec![(value, 1)],
+            #[cfg(not(feature = "no_object"))]
+            Union::Map(..) => vec![(value, 1)],
+            #[cfg(not(feature = "no_closure"))]
+            Union::Shared(..) => vec![(value, 1)],
+            _ => return None,
+        };
+
+        while let Some((curr, depth)) = stack.pop() {
+            if depth > max_depth {
+                return Some(
+                    ERR::ErrorDataTooLarge("Depth of nested data".to_string(), pos).into(),
+                );
+            }
+
+            match curr.0 {
+                #[cfg(not(feature = "no_index"))]
+                Union::Array(ref arr, ..) => {
+                    for item in arr.iter() {
+                        if matches!(item.0, Union::Array(..))
+                            || matches!(item.0, Union::Map(..))
+                        {
+                            stack.push((item, depth + 1));
+                        }
+                    }
+                }
+                #[cfg(not(feature = "no_object"))]
+                Union::Map(ref map, ..) => {
+                    for item in map.values() {
+                        if matches!(item.0, Union::Array(..))
+                            || matches!(item.0, Union::Map(..))
+                        {
+                            stack.push((item, depth + 1));
+                        }
+                    }
+                }
+                #[cfg(not(feature = "no_closure"))]
+                Union::Shared(..) => {
+                    let guard = curr.read_lock::<Dynamic>().unwrap();
+                    if matches!(guard.0, Union::Array(..)) || matches!(guard.0, Union::Map(..)) {
+                        // Top-level shared wrapper: check its inner container at the same depth.
+                        drop(guard);
+                        return check_container_depth(
+                            &curr.read_lock::<Dynamic>().unwrap(),
+                            max_depth,
+                            pos,
+                        );
+                    }
+                }
+                _ => (),
+            }
+        }
+
+        None
+    }
+}
+
 impl Engine {
     /// Raise an error if any data size exceeds limit.
     ///
@@ -147,6 +220,9 @@ impl Engine {
         Ok(())
     }
 
+    /// Maximum nesting depth of data containers.
+    const MAX_DATA_DEPTH: usize = 500;
+
     /// Check whether the size of a [`Dynamic`] is within limits.
     #[cfg(not(feature = "unchecked"))]
     #[inline]
@@ -155,6 +231,10 @@ impl Engine {
         value: T,
         pos: Position,
     ) -> RhaiResultOf<T> {
+        if let Some(depth_err) = check_container_depth(value.borrow(), Self::MAX_DATA_DEPTH, pos) {
+            return Err(depth_err);
+        }
+
         // If no data size limits, just return
         if !self.has_data_size_limit() {
             return Ok(value);
