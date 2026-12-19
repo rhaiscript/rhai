@@ -113,38 +113,44 @@ impl Positions {
     ///
     /// # Errors
     ///
-    /// Whatever [`pos::check`](crate::grain::pos::check) found, or
+    /// Whatever [`pos::visit`](crate::grain::pos::visit) found, or
     /// [`TableError::PastTheEnd`] for an address that does not begin an
     /// instruction.
     pub fn from_table(table: &[u8], code: &[u8]) -> Result<Self, TableError> {
-        crate::grain::pos::check(table).map_err(TableError::Malformed)?;
-
-        let count = crate::grain::pos::count(table).map_err(TableError::Malformed)?;
-        if count == 0 {
-            return Ok(Self::Stripped);
-        }
-
-        // Walked, not indexed: only an address the walk arrives at begins an
-        // instruction. One landing mid-instruction is as wrong as one past the
-        // end, and reads as a plausible position.
-        let mut entries = Vec::with_capacity(count as usize);
+        // Walked in lockstep with the ascending table: only an address the walk
+        // arrives at begins an instruction. One landing mid-instruction is as
+        // wrong as one past the end, and reads as a plausible position.
+        let mut entries = Vec::new();
         let mut matched = 0usize;
         let mut at = 0usize;
-        while at < code.len() {
-            if let Some(site) = crate::grain::pos::resolve(table, at as u32) {
+        let count = crate::grain::pos::visit(table, |address, site| {
+            let Ok(target) = usize::try_from(address) else {
+                return;
+            };
+            if target >= code.len() || site.line == 0 {
+                return;
+            }
+
+            // Match the target before checking its width: even an undecodable
+            // byte at the first failure point can have a site, while anything
+            // past it cannot be reached.
+            while at < target {
+                let Some(width) = crate::grain::bytecode::code::width(code, at) else {
+                    at = code.len();
+                    return;
+                };
+                at += width;
+            }
+
+            if at == target {
+                matched += 1;
                 let pos = site_to_position(site);
                 if !pos.is_none() {
-                    entries.push((at as u32, pos));
+                    entries.push((address, pos));
                 }
-                matched += 1;
             }
-            match crate::grain::bytecode::code::width(code, at) {
-                Some(width) => at += width,
-                // Not a stream this table can be checked against. Rejecting it
-                // is the verifier's job; here the count below reports it.
-                None => break,
-            }
-        }
+        })
+        .map_err(TableError::Malformed)?;
 
         if matched != count as usize {
             return Err(TableError::PastTheEnd {
@@ -335,5 +341,127 @@ mod tests {
     #[test]
     fn an_address_past_the_end_reads_as_no_position() {
         assert_eq!(sample().get(9999), Position::NONE);
+    }
+
+    #[test]
+    fn a_zero_line_counts_as_an_unmatched_entry() {
+        // `pos::encode` drops zero-line sites, so build the table directly:
+        // addresses 0 (line 1), 1 (line 0), and 2 (line 3).
+        let table = [3, 0, 1, 0, 1, 0, 0, 1, 3, 0];
+
+        assert_eq!(
+            Positions::from_table(&table, &code()).unwrap_err(),
+            TableError::PastTheEnd {
+                entries: 3,
+                matched: 2,
+                instructions: 4,
+            }
+        );
+    }
+
+    #[test]
+    fn unrepresentable_sites_still_match() {
+        let wide = u32::from(u16::MAX) + 1;
+        let table = crate::grain::pos::encode([
+            (
+                0,
+                Site {
+                    line: wide,
+                    column: 1,
+                },
+            ),
+            (
+                1,
+                Site {
+                    line: 1,
+                    column: wide,
+                },
+            ),
+        ]);
+
+        assert!(Positions::from_table(&table, &code())
+            .unwrap()
+            .is_stripped());
+    }
+
+    #[test]
+    fn missed_addresses_do_not_hide_later_matches() {
+        let (code, _) = assemble(&[Op::Const(0), Op::Unit]).unwrap();
+        let table = crate::grain::pos::encode(
+            (0..=4).map(|address| (address, Site { line: 1, column: 1 })),
+        );
+
+        assert_eq!(
+            Positions::from_table(&table, &code).unwrap_err(),
+            TableError::PastTheEnd {
+                entries: 5,
+                matched: 2,
+                instructions: 4,
+            }
+        );
+    }
+
+    #[test]
+    fn the_first_unknown_opcode_can_still_match_but_nothing_past_it_can() {
+        let (mut code, _) = assemble(&[Op::Unit]).unwrap();
+        code.extend_from_slice(&[0xff, 0x00]);
+
+        let table = crate::grain::pos::encode([
+            (0, Site { line: 1, column: 1 }),
+            (1, Site { line: 2, column: 1 }),
+            (2, Site { line: 3, column: 1 }),
+        ]);
+
+        assert_eq!(
+            Positions::from_table(&table, &code).unwrap_err(),
+            TableError::PastTheEnd {
+                entries: 3,
+                matched: 2,
+                instructions: code.len(),
+            }
+        );
+    }
+
+    #[test]
+    fn the_first_truncated_instruction_can_still_match() {
+        let (mut code, _) = assemble(&[Op::Unit, Op::Const(0)]).unwrap();
+        code.pop();
+
+        let table = crate::grain::pos::encode([
+            (1, Site { line: 1, column: 1 }),
+            (2, Site { line: 2, column: 1 }),
+        ]);
+
+        assert_eq!(
+            Positions::from_table(&table, &code).unwrap_err(),
+            TableError::PastTheEnd {
+                entries: 2,
+                matched: 1,
+                instructions: code.len(),
+            }
+        );
+    }
+
+    #[test]
+    fn malformed_data_takes_precedence_over_unmatched_addresses() {
+        let table = [2, 99, 1, 1, 1];
+
+        assert_eq!(
+            Positions::from_table(&table, &code()).unwrap_err(),
+            TableError::Malformed(crate::grain::pos::Error::Truncated)
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "no_position")]
+    fn valid_sites_match_without_storing_positions() {
+        let table = crate::grain::pos::encode([
+            (0, Site { line: 1, column: 1 }),
+            (3, Site { line: 2, column: 1 }),
+        ]);
+
+        assert!(Positions::from_table(&table, &code())
+            .unwrap()
+            .is_stripped());
     }
 }
