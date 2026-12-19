@@ -89,7 +89,7 @@ impl From<varint::Error> for Error {
 ///
 /// A malformed table also reads as `None`. Resolving happens while reporting
 /// an error, and failing to resolve must not replace the error being reported;
-/// call [`check`] at load time to find out whether a table is sound.
+/// call [`visit`] at load time to find out whether a table is sound.
 #[must_use]
 pub fn resolve(table: &[u8], address: u32) -> Option<Site> {
     let mut at = 0usize;
@@ -118,6 +118,7 @@ pub fn resolve(table: &[u8], address: u32) -> Option<Site> {
 /// # Errors
 ///
 /// [`Error::Truncated`] or [`Error::Overflow`] if the count itself is unreadable.
+#[cfg(test)]
 pub fn count(table: &[u8]) -> Result<u32, Error> {
     let mut at = 0usize;
     Ok(varint::u32(table, &mut at)?)
@@ -129,7 +130,21 @@ pub fn count(table: &[u8]) -> Result<u32, Error> {
 ///
 /// Names the first thing wrong: a truncated entry, a number too wide, an
 /// address that does not ascend, or bytes past the end.
+#[cfg(test)]
 pub fn check(table: &[u8]) -> Result<(), Error> {
+    visit(table, |_, _| {}).map(|_| ())
+}
+
+/// Validate a table and visit each decoded `(address, site)` pair in ascending
+/// address order, returning the declared entry count.
+///
+/// A later error can invalidate entries already visited.
+///
+/// # Errors
+///
+/// Names the first thing wrong: a truncated entry, a number too wide, an
+/// address that does not ascend, or bytes past the end.
+pub(super) fn visit(table: &[u8], mut f: impl FnMut(u32, Site)) -> Result<u32, Error> {
     let mut at = 0usize;
     let count = varint::u32(table, &mut at)?;
 
@@ -142,8 +157,9 @@ pub fn check(table: &[u8]) -> Result<(), Error> {
             Some(previous) if delta == 0 => return Err(Error::OutOfOrder { at: previous }),
             Some(previous) => previous.checked_add(delta).ok_or(Error::Overflow)?,
         };
-        let _line = varint::u32(table, &mut at)?;
-        let _column = varint::u32(table, &mut at)?;
+        let line = varint::u32(table, &mut at)?;
+        let column = varint::u32(table, &mut at)?;
+        f(address, Site { line, column });
         previous = Some(address);
     }
 
@@ -153,7 +169,7 @@ pub fn check(table: &[u8]) -> Result<(), Error> {
         });
     }
 
-    Ok(())
+    Ok(count)
 }
 
 /// Build a table from sites in ascending address order.

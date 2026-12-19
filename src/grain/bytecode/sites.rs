@@ -84,7 +84,9 @@ pub fn decode(stream: &[u8]) -> Result<Vec<Option<Site>>, StreamError> {
     let mut at = 0usize;
     let count = varint::u32(stream, &mut at).map_err(StreamError::from)?;
 
-    let mut sites = Vec::with_capacity(count as usize);
+    // The declared count is untrusted, so do not pre-allocate from it;
+    // a short or malformed stream runs out of input instead of memory.
+    let mut sites = Vec::new();
     for _ in 0..count {
         let line = varint::u32(stream, &mut at).map_err(StreamError::from)?;
         let column = varint::u32(stream, &mut at).map_err(StreamError::from)?;
@@ -311,5 +313,29 @@ mod tests {
             }
             let _ = check(junk);
         }
+    }
+
+    #[test]
+    fn an_oversized_slot_count_preserves_the_first_decode_error() {
+        // Declares `u32::MAX` slots (~51.5 GiB if pre-allocated) with no slot payload.
+        assert_eq!(
+            decode(&[0xff, 0xff, 0xff, 0xff, 0x0f]),
+            Err(StreamError::Truncated)
+        );
+        // Declares `u32::MAX` slots with one valid slot before running out of bytes.
+        assert_eq!(
+            decode(&[0xff, 0xff, 0xff, 0xff, 0x0f, 1, 1]),
+            Err(StreamError::Truncated)
+        );
+        // Declares `u32::MAX` slots followed by an overflowing varint: error precedence preserved.
+        assert_eq!(
+            decode(&[
+                0xff, 0xff, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0x02,
+            ]),
+            Err(StreamError::Overflow)
+        );
+        // Incomplete final slot after one complete slot.
+        assert_eq!(decode(&[2, 1, 1, 2]), Err(StreamError::Truncated));
     }
 }
