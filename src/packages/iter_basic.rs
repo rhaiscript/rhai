@@ -69,29 +69,31 @@ impl<T: Debug> Debug for StepRange<T> {
     }
 }
 
-impl<T: Copy + PartialOrd> StepRange<T> {
+impl<T: Copy + PartialOrd + Default> StepRange<T> {
     /// Create a new [`StepRange`].
     pub fn new(from: T, to: T, step: T, add: fn(T, T) -> Option<T>) -> RhaiResultOf<Self> {
         let mut dir = 0;
 
-        if let Some(n) = add(from, step) {
-            #[cfg(not(feature = "unchecked"))]
-            if n == from {
-                return Err(ERR::ErrorInFunctionCall(
-                    "range".to_string(),
-                    String::new(),
-                    ERR::ErrorArithmetic("step value cannot be zero".to_string(), Position::NONE)
-                        .into(),
-                    Position::NONE,
-                )
-                .into());
-            }
+        // If the first step overflows, `from` is still the first value.
+        let step_dir = add(from, step)
+            .map_or_else(|| step.partial_cmp(&T::default()), |n| n.partial_cmp(&from));
 
-            match from.partial_cmp(&to).unwrap_or(Ordering::Equal) {
-                Ordering::Less if n > from => dir = 1,
-                Ordering::Greater if n < from => dir = -1,
-                _ => (),
-            }
+        #[cfg(not(feature = "unchecked"))]
+        if step_dir == Some(Ordering::Equal) {
+            return Err(ERR::ErrorInFunctionCall(
+                "range".to_string(),
+                String::new(),
+                ERR::ErrorArithmetic("step value cannot be zero".to_string(), Position::NONE)
+                    .into(),
+                Position::NONE,
+            )
+            .into());
+        }
+
+        match (from.partial_cmp(&to), step_dir) {
+            (Some(Ordering::Less), Some(Ordering::Greater)) => dir = 1,
+            (Some(Ordering::Greater), Some(Ordering::Less)) => dir = -1,
+            _ => (),
         }
 
         Ok(Self {
@@ -114,13 +116,18 @@ impl<T: Copy + PartialOrd> Iterator for StepRange<T> {
 
         let v = self.from;
 
-        self.from = (self.add)(self.from, self.step)?;
+        if let Some(n) = (self.add)(self.from, self.step) {
+            self.from = n;
 
-        match self.dir.cmp(&0) {
-            Ordering::Greater if self.from >= self.to => self.dir = 0,
-            Ordering::Less if self.from <= self.to => self.dir = 0,
-            Ordering::Equal => unreachable!("`dir` != 0"),
-            _ => (),
+            match self.dir.cmp(&0) {
+                Ordering::Greater if self.from >= self.to => self.dir = 0,
+                Ordering::Less if self.from <= self.to => self.dir = 0,
+                Ordering::Equal => unreachable!("`dir` != 0"),
+                _ => (),
+            }
+        } else {
+            // The next step overflows, so `v` is the last value.
+            self.dir = 0;
         }
 
         Some(v)

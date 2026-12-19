@@ -316,6 +316,27 @@ fn test_for_overflow() {
     assert_eq!(engine.eval::<INT>(script).unwrap(), 0);
 }
 
+#[cfg(not(feature = "unchecked"))]
+#[cfg(not(feature = "no_index"))]
+#[test]
+fn test_for_overflow_last_step() {
+    let engine = Engine::new();
+
+    let run = |from: INT, to: INT, step: INT| {
+        engine
+            .eval::<rhai::Array>(&format!("let a = []; for x in range({from}, {to}, {step}) {{ a += x; }} a"))
+            .unwrap()
+            .into_iter()
+            .map(|v| v.as_int().unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(run(INT::MAX - 2, INT::MAX, 100), [INT::MAX - 2]);
+    assert_eq!(run(INT::MAX - 7, INT::MAX, 3), [INT::MAX - 7, INT::MAX - 4, INT::MAX - 1]);
+    assert_eq!(run(INT::MIN + 5, INT::MIN + 1, -3), [INT::MIN + 5, INT::MIN + 2]);
+    assert_eq!(run(INT::MAX - 2, 0, 100), [] as [INT; 0]);
+}
+
 #[test]
 fn test_for_string() {
     let engine = Engine::new();
