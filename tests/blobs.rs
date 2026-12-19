@@ -50,6 +50,20 @@ fn test_blobs_get_set_out_of_bounds() {
 }
 
 #[test]
+fn test_blobs_retain_nothing() {
+    let engine = Engine::new();
+    let mut scope = Scope::new();
+    scope.push("x", Blob::from_iter([1, 2, 3, 4, 5]));
+
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "retain(x, 2, 0); x").unwrap(), Blob::new());
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "retain(x, 2, 0)").unwrap(), [1, 2, 3, 4, 5]);
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "retain(x, 2, -1); x").unwrap(), Blob::new());
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "retain(x, 5, 2); x").unwrap(), Blob::new());
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "retain(x, 3..3); x").unwrap(), Blob::new());
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "retain(x, 1, 2); x").unwrap(), [2, 3]);
+}
+
+#[test]
 fn test_blobs_empty_inclusive_range() {
     let engine = Engine::new();
 

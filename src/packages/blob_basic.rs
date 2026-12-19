@@ -935,7 +935,7 @@ pub mod blob_functions {
     /// print(b3);      // prints "[02]"
     /// ```
     pub fn retain(blob: &mut Blob, start: INT, len: INT) -> Blob {
-        if blob.is_empty() || len <= 0 {
+        if blob.is_empty() {
             return Blob::new();
         }
 
