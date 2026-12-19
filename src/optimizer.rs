@@ -810,8 +810,15 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
         // for id in expr { block }
         Stmt::For(x, ..) => {
             optimize_expr(&mut x.2.expr, state, false);
+            // The loop variable and counter shadow any same-named constants
+            let orig_len = state.variables.len();
+            state.push_var(x.0.name.clone(), None);
+            if let Some(ref counter) = x.1 {
+                state.push_var(counter.name.clone(), None);
+            }
             *x.2.body.statements_mut() =
                 optimize_stmt_block(x.2.body.take_statements(), state, false, true, false);
+            state.rewind_var(orig_len);
         }
         // let id = expr;
         Stmt::Var(x, options, ..) if !options.contains(ASTFlags::CONSTANT) => {
@@ -858,8 +865,14 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
                 true,
                 false,
             );
+            // The catch variable shadows any same-named constant
+            let orig_len = state.variables.len();
+            if let Expr::Variable(ref v, ..) = x.expr {
+                state.push_var(v.1.clone(), None);
+            }
             *x.branch.statements_mut() =
                 optimize_stmt_block(x.branch.take_statements(), state, false, true, false);
+            state.rewind_var(orig_len);
         }
 
         // expr(stmt)
