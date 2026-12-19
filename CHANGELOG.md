@@ -60,6 +60,7 @@ Enhancements
 * Rhai Grain now compiles scripts with many constants, such as large object map literals, in linear instead of quadratic time, by indexing the constant pool by hash (thanks [`@luispedro`](https://github.com/luispedro) [`#1196`](https://github.com/rhaiscript/rhai/issues/1196)).
 * Rhai Grain `Program::iter_functions` now exposes metadata for compiled functions, similar to `AST::iter_functions` ([`#1212`](https://github.com/rhaiscript/rhai/pull/1212)).
 * Rhai Grain `Program::has_functions` checks whether a program contains compiled functions ([`#1212`](https://github.com/rhaiscript/rhai/pull/1212)).
+* Rhai Grain now lowers a custom syntax whose inputs contain `break`, `continue` or `return`, instead of keeping it as a residual fragment ([`#1230`](https://github.com/rhaiscript/rhai/pull/1230)).
 * `rhai-repl` and `rhai-run` now accept the standard `--help` and `-h` flags to print command-line usage info for AI's.
 * _(internals)_ `ScriptFuncPayload` is now exported, so the body of a script-defined function can be read again (thanks [`@sebt3`](https://github.com/sebt3) [`#1239`](https://github.com/rhaiscript/rhai/pull/1239)).
 
