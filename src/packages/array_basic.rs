@@ -2196,14 +2196,14 @@ pub mod array_functions {
     /// ```
     #[rhai_fn(name = "retain")]
     pub fn retain_range(array: &mut Array, start: INT, len: INT) -> Array {
-        if array.is_empty() || len <= 0 {
+        if array.is_empty() {
             return Array::new();
         }
 
         let (start, len) = calc_offset_len(array.len(), start, len);
 
         if len == 0 {
-            return Array::new();
+            return mem::take(array);
         }
 
         let mut drained: Array = array.drain(..start).collect();

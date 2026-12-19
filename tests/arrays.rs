@@ -168,6 +168,20 @@ fn test_arrays_get_set_out_of_bounds() {
     assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3]; set(y, 3, 42); y").unwrap().into_typed_array::<INT>().unwrap(), [1, 2, 3]);
 }
 
+#[test]
+fn test_arrays_retain_nothing() {
+    let engine = Engine::new();
+
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; retain(y, 2, 0); y").unwrap().into_typed_array::<INT>().unwrap(), vec![] as Vec<INT>);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; retain(y, 2, 0)").unwrap().into_typed_array::<INT>().unwrap(), [1, 2, 3, 4, 5]);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; retain(y, 2, -1); y").unwrap().into_typed_array::<INT>().unwrap(), vec![] as Vec<INT>);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; retain(y, 5, 2); y").unwrap().into_typed_array::<INT>().unwrap(), vec![] as Vec<INT>);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; retain(y, 5, 2)").unwrap().into_typed_array::<INT>().unwrap(), [1, 2, 3, 4, 5]);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; retain(y, 3..3); y").unwrap().into_typed_array::<INT>().unwrap(), vec![] as Vec<INT>);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; retain(y, 7..9); y").unwrap().into_typed_array::<INT>().unwrap(), vec![] as Vec<INT>);
+    assert_eq!(engine.eval::<Dynamic>("let y = [1, 2, 3, 4, 5]; retain(y, 1, 2); y").unwrap().into_typed_array::<INT>().unwrap(), [2, 3]);
+}
+
 #[cfg(not(feature = "no_float"))]
 #[cfg(not(feature = "no_object"))]
 #[test]
