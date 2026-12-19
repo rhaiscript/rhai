@@ -12,12 +12,14 @@ mod generated {
 }
 
 #[allow(dead_code)]
-mod renamed_generated {
+pub(crate) mod renamed_generated {
+    use super::renamed_rhai;
     include!("rhai-syntax-gen-renamed.generated");
 }
 
 #[allow(dead_code, unused_imports)]
 mod renamed_callbacks {
+    use super::renamed_rhai;
     include!("rhai-syntax-gen-renamed.callbacks");
 }
 
@@ -76,6 +78,19 @@ fn cli_rejects_malformed_and_unsupported_grammars() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("unsupported Rhai marker"));
     remove(&unknown);
+}
+
+#[test]
+fn cli_reports_graph_limit_without_writing_output() {
+    let grammar = temp_path("expansion-limit.ungram");
+    let output = temp_path("expansion-limit.generated");
+    std::fs::write(&grammar, "Query = 'find' (('a'{64}){64}){64}\n").unwrap();
+    remove(&output);
+    let result = run(&["--grammar", grammar.to_str().unwrap(), "--output", output.to_str().unwrap()]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("node syntax graph limit"));
+    assert!(!output.exists());
+    remove(&grammar);
 }
 
 #[test]
@@ -154,7 +169,7 @@ fn renamed_crate_generated_code_and_stub_compile_and_regenerate() {
     let result = run(&args);
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     assert_eq!(std::fs::read_to_string(&output).unwrap(), include_str!("rhai-syntax-gen-renamed.generated"));
-    assert_eq!(std::fs::read_to_string(&callbacks).unwrap(), include_str!("rhai-syntax-gen-renamed.callbacks"));
+    assert_eq!(std::fs::read_to_string(&callbacks).unwrap(), include_str!("rhai-syntax-gen-renamed.callbacks").replace("\r\n", "\n"));
     let mut engine = renamed_rhai::Engine::new();
     renamed_generated::register_alias(&mut engine, |context, captures| {
         let renamed_generated::SyntaxCaptureValue::Expression(expr) = &captures.captures[0].value else { panic!("expected expression") };
@@ -223,6 +238,25 @@ fn generated_registration_parses_captures_and_postfix_access() {
 }
 
 #[test]
+fn capture_table_preserves_mixed_values_and_input_offsets() {
+    use generated::SyntaxCaptureValue::{Expression, Group, Literal};
+
+    let mut engine = rhai::Engine::new();
+    generated::register_capture_mix(&mut engine, |context, captures| {
+        assert_eq!(captures.captures.iter().map(|capture| capture.name).collect::<Vec<_>>(), ["tag", "nested", "group", "value"]);
+        assert!(matches!(captures.captures[0].value, Literal("tag")));
+        let Expression(nested) = &captures.captures[1].value else { panic!("expected identifier") };
+        assert_eq!(nested.get_string_value(), Some("item"));
+        let Group(group) = &captures.captures[2].value else { panic!("expected group") };
+        assert!(matches!(group, [Literal("("), Expression(_), Literal(")")]));
+        let Expression(value) = &captures.captures[3].value else { panic!("expected expression") };
+        context.eval_expression_tree(value)
+    })
+    .unwrap();
+    assert_eq!(engine.eval::<rhai::INT>("capture_mix ignored tag (item) 40 + 2").unwrap(), 42);
+}
+
+#[test]
 fn multiword_rule_registration_uses_snake_case() {
     let mut engine = rhai::Engine::new();
     generated::register_user_read(&mut engine, |context, captures| {
@@ -233,6 +267,72 @@ fn multiword_rule_registration_uses_snake_case() {
     })
     .unwrap();
     assert_eq!(engine.eval::<rhai::INT>("read_user 40 + 2").unwrap(), 42);
+}
+
+#[test]
+fn large_repetition_preserves_each_selected_branch_and_input() {
+    use generated::SyntaxCaptureValue::Expression;
+    use rhai::{Dynamic, Engine, INT};
+
+    let mut engine = Engine::new();
+    generated::register_graph_stress(&mut engine, |context, captures| {
+        let (repeat, branches) = captures.branches.split_first().unwrap();
+        assert_eq!(repeat.choice, format!("alt_{}", captures.captures.len() - 1));
+        assert_eq!(branches.len(), captures.captures.len());
+        let mut total = 0;
+        for (capture, branch) in captures.captures.iter().zip(branches) {
+            let Expression(input) = &capture.value else { panic!("expected expression") };
+            match (branch.choice, capture.name) {
+                ("alt_0", "item") => assert_eq!(input.get_string_value(), Some("name")),
+                ("alt_1", "value") => total += context.eval_expression_tree(input)?.as_int().unwrap(),
+                choice => panic!("unexpected capture {choice:?}"),
+            }
+        }
+        Ok(Dynamic::from_int(total))
+    })
+    .unwrap();
+
+    let script = format!("graph_stress{} done", " item name item (2)".repeat(48));
+    let ast = engine.compile(&script).unwrap();
+    assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 96);
+    assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 96);
+    assert!(engine.compile(&format!("graph_stress{} item name done", " item name item (2)".repeat(48))).is_err());
+    assert!(engine.compile("graph_stress done").is_err());
+
+    let program = rhai::grain::Compiler::new().compile(&ast);
+    let bytes = program.write().unwrap();
+    let reloaded = rhai::grain::Program::read(&bytes).unwrap();
+    let result = rhai::grain::Vm::new(&engine).eval_with_scope(&mut rhai::Scope::new(), &reloaded).unwrap();
+    assert_eq!(result.as_int().unwrap(), 96);
+}
+
+#[test]
+fn graph_reconstructs_nested_groups_and_keyword_captures() {
+    use generated::SyntaxCaptureValue::{Expression, Group, Literal};
+
+    let mut engine = rhai::Engine::new();
+    generated::register_nested_graph(&mut engine, |_, captures| {
+        let names = captures.captures.iter().map(|capture| capture.name).collect::<Vec<_>>();
+        assert_eq!(names, ["name", "inner", "name", "inner", "outer", "name", "inner", "outer"]);
+        let Group(group) = &captures.captures[4].value else { panic!("expected group") };
+        assert!(matches!(group, [Literal("begin"), Literal("entry"), Expression(a), Literal("entry"), Expression(b), Literal("done")] if a.get_string_value() == Some("a") && b.get_string_value() == Some("b")));
+        assert_eq!(captures.branches.iter().map(|branch| branch.choice).collect::<Vec<_>>(), ["alt_1", "alt_1", "alt_0"]);
+        Ok(rhai::Dynamic::UNIT)
+    })
+    .unwrap();
+    engine.run("nested_graph begin entry a entry b done begin entry c done").unwrap();
+
+    generated::register_graph_reference(&mut engine, |_, captures| {
+        let [head, one, two] = captures.captures else { panic!("wrong capture count") };
+        let Literal(keyword) = head.value else { panic!("expected keyword") };
+        let (Expression(a), Expression(b)) = (&one.value, &two.value) else { panic!("expected identifiers") };
+        assert_eq!((a.get_string_value(), b.get_string_value()), (Some("a"), Some("b")));
+        Ok(keyword.to_string().into())
+    })
+    .unwrap();
+    for keyword in ["graph_ref", "another_graph_ref"] {
+        assert_eq!(engine.eval::<String>(&format!("{keyword} segment a segment b")).unwrap(), keyword);
+    }
 }
 
 #[test]

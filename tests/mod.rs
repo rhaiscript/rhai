@@ -52,3 +52,6 @@ mod grain {
 
 #[cfg(not(feature = "no_custom_syntax"))]
 mod rhai_syntax_gen;
+
+#[cfg(all(feature = "bin-features", not(feature = "no_custom_syntax")))]
+use rhai_syntax_gen::renamed_generated;

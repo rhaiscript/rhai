@@ -147,11 +147,13 @@ The generated registration accepts a closure or function with the same shape
 as `handle_compute`. It receives an `&mut EvalContext` and a `SyntaxCaptures`
 value, and returns `Result<Dynamic, Box<EvalAltResult>>`.
 
-The capture and branch lists are **borrowed slices**, valid for the handler
-call. Building these lists does not allocate a `Vec` per invocation. A handler
-that needs data after the call must evaluate, copy, or otherwise convert it to
-owned data. Avoid assuming that a capture exists when it comes from an optional
-clause; repeated labels can produce several captures with the same name.
+The capture and branch lists are slices built from the matched path for each
+handler call. Up to 8 entries per list are kept on the stack, so a typical
+syntax evaluated in a tight loop does not allocate; a larger list uses one
+heap allocation of exactly the needed size. The slices, and the expressions
+borrowed from Rhai inside them, cannot outlive the call. Avoid assuming that
+a capture exists when it comes from an optional clause; repeated labels can
+produce several captures with the same name.
 
 ### Expressions and blocks
 
@@ -197,28 +199,29 @@ can fail if the variable is not defined.
 
 ### Literals and groups
 
-A named literal is available as `SyntaxCaptureValue::Literal`. A named group
-is `SyntaxCaptureValue::Group`, containing a borrowed slice of capture values
-in segment order:
+A label matching a single literal or marker produces `Literal` or
+`Expression`, respectively. A label matching zero or multiple segments
+produces `SyntaxCaptureValue::Group`, a slice in segment order:
 
 ```ungram
 Inspect = 'inspect' group:('(' input:'$expr$' ')') 'then' body:'$block$'
 ```
 
 For the `group` capture, the group contains the literal `"("`, the unevaluated
-expression, and the literal `")"`. The nested `input` label also provides a
-separate named capture. A handler can match the group:
+expression, and the literal `")"`. Nested labels are also delivered as
+separate named captures, with inner captures preceding the enclosing capture.
+A handler can match the group:
 
 ```rust
 use crate::generated_syntax::SyntaxCaptureValue::{Expression, Group, Literal};
 
-match &capture.value {
-    Group([Literal("("), Expression(expression), Literal(")")]) => {
-        let value = context.eval_expression_tree(expression)?;
-        // Use `value` here.
-    }
-    _ => return Err("expected a parenthesized expression group".into()),
-}
+let Group(values) = &capture.value else {
+    return Err("expected a group".into());
+};
+let [Literal("("), Expression(expression), Literal(")")] = values else {
+    return Err("expected a parenthesized expression group".into());
+};
+let value = context.eval_expression_tree(expression)?;
 ```
 
 This snippet is inside a handler; `capture` is the named `group` capture.
@@ -245,11 +248,16 @@ match size.map(|branch| branch.choice) {
 }
 ```
 
-`captures.branch` is the last selected branch, provided for compatibility;
-use `branches` when a syntax can select multiple alternatives. If a variant
-has no alternatives, the generator supplies a `main` branch named after the
-rule. Bounded repetition is expanded into alternatives, so its selected
-choices may also appear in `branches`.
+`captures.branch` is the last entry in `captures.branches`. Use `branches`
+when a syntax can select multiple alternatives. If the matched path records
+no branch choices, the generator supplies `main` with the rule name as its
+label.
+
+A bounded repetition with more than one allowed positive count also reports
+a branch for nonzero matches. `alt_0` means the smallest allowed positive
+count, `alt_1` means one more, and so on. A zero match does not add a branch.
+A label on a variable-count repeat with a positive minimum names that branch;
+labels inside the repeated unit still capture values.
 
 ### Optional and repeated captures
 
@@ -292,13 +300,51 @@ callback files are write-once. A rule can contain:
 | Node reference | `Query = 'find' Part` followed by `Part = 'step'` |
 
 Bounded repetition is a generator extension: `{n}` means exactly `n`, and
-`{min,max}` includes both endpoints. The maximum is 64. Large combinations of
-alternatives and repetitions can produce many expanded variants.
+`{min,max}` includes both endpoints. See [generation limits](#generation-limits)
+for the limits on repetition and nesting.
 
 Unbounded `*`, recursive node references, unsupported markers, empty syntax
 variants, and variants beginning with a marker are rejected. The first segment
 must be a literal discriminator. Every named node is also treated as a rule
 to validate and generate, including nodes referenced by other nodes.
+
+## Graph and generation limits
+
+The generator compiles a graph of grammar positions rather than a list of
+complete paths. A bounded repeat adds one copy of its unit per possible
+occurrence, with edges to exit at the allowed counts. For example,
+`('a' | 'b'){1,64}` has more than 2^64 possible paths but needs only 64
+copies of the unit. There is no direct limit on the number of complete
+paths, and the graph and trace do not depend on the width of Rhai's `INT`.
+
+During script compilation, the generated parser tracks reachable positions
+in Rhai's `Dynamic` callback state. Once it accepts, it stores only the
+matched path as a compact trace. During evaluation, it uses that trace to
+build the captures and branch choices for the handler, in buffers that hold
+up to 8 entries each on the stack and use the heap only for larger matches.
+Rhai still parses and provides the unevaluated expression inputs.
+
+### Generation limits
+
+| Limit | Maximum | Scope |
+| --- | ---: | --- |
+| Bounded repetition nesting | 128 levels | Nested repeat units during normalization |
+| Normalized grammar | 4 MiB (4,194,304 bytes) | One grammar, including synthetic nodes for bounded repeats |
+| Graph lowering depth | 256 levels | One rule, counting nested constructs and node references |
+| Graph size | 65,536 nodes | One grammar, including token, decision, capture, and other bookkeeping nodes |
+| Lookahead states | 16,384 | Total reachable sets visited while checking all starting keywords |
+| Lookahead traversal | 1,000,000 steps | Total starting positions, node visits, and non-consuming edges counted during validation |
+
+There is no separate maximum repetition count; bounds must fit the generator
+platform's `usize` and are subject to the limits above. The practical maximum
+depends on the repeated unit and the rest of the grammar.
+
+These are generator limits, not limits on a running Rhai script. Nested
+repeats and reused rule bodies can still multiply the number of graph
+positions. Overlapping prefixes can make the lookahead checks visit many sets
+of positions, even when the graph is small. If generation reports a limit,
+reduce the repetition bounds or nesting, or give overlapping clauses more
+distinct literal prefixes.
 
 ## Shared keywords and ambiguity
 
@@ -324,9 +370,13 @@ individually. Calling both on the same engine replaces the earlier registration;
 the same is true for registrations from different generated grammars with the
 same starting keyword.
 
-The parser uses one token of lookahead to choose a branch. For example,
-`('$ident$' | '$block$')` is supported: a block begins with `{`. These examples
-are rejected because a single lookahead cannot safely choose:
+The parser uses one token of lookahead to decide what Rhai should parse next.
+Alternatives may share a prefix: the parser keeps both positions active
+until a later token distinguishes them. For example,
+`('show' 'name' | 'show' 'age')` shares `show`, and
+`('$ident$' | '$block$')` is supported because a block begins with `{`.
+These examples are rejected because a single lookahead cannot safely pick
+the next segment or complete the syntax:
 
 ```ungram
 Query = 'find' ('$ident$' | 'fixed')

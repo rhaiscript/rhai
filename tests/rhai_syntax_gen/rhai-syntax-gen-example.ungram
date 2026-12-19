@@ -15,3 +15,10 @@ Multi = 'multi' size:('small' | 'large') length:('short' | 'long')
 Select = 'select' (name:'$ident$' | '[' value:'$expr$' ']')
 Repeat = 'repeat' ('step'){0,2}
 UserRead = 'read_user' value:'$expr$'
+CaptureMix = 'capture_mix' '$ident$' tag:'tag' group:('(' nested:'$ident$' ')') value:'$expr$'
+
+// More than 2^96 possible paths; only one path is followed for each script.
+GraphStress = 'graph_stress' ('item' item:'$ident$' | 'item' '(' value:'$expr$' ')'){1,96} 'done'
+NestedGraph = 'nested_graph' (outer:('begin' (inner:('entry' name:'$ident$')){1,3} 'done')){1,3}
+GraphReference = (head:'graph_ref' | head:'another_graph_ref') SharedPart{2}
+SharedPart = 'segment' value:'$ident$'
