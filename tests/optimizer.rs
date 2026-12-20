@@ -378,3 +378,75 @@ fn test_optimizer_const_fn_ptr() {
         assert_eq!(engine.eval_ast_with_scope::<INT>(&mut scope, &ast).unwrap(), 42, "{level:?}");
     }
 }
+
+#[test]
+fn test_optimizer_for_loop_var_shadows_constant() {
+    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+        let mut engine = Engine::new();
+        engine.set_optimization_level(level);
+
+        assert_eq!(engine.eval::<INT>("const x = 10; let s = 0; for x in 0..3 { s += x } s").unwrap(), 3, "{level:?}");
+        assert_eq!(engine.eval::<INT>("const x = 10; let s = 0; for x in 0..3 { s += x } s + x").unwrap(), 13, "{level:?}");
+        assert_eq!(engine.eval::<INT>("const x = 1; let s = 0; for x in x..x+2 { s += x } s").unwrap(), 3, "{level:?}");
+        #[cfg(not(feature = "no_function"))]
+        #[cfg(not(feature = "no_closure"))]
+        assert_eq!(engine.eval::<INT>("const x = 10; let s = 0; for x in 0..3 { let f = || x; s += call(f) } s").unwrap(), 3, "{level:?}");
+    }
+
+    // The constant is still propagated after the loop, so the script does not need the scope to run
+    for level in [OptimizationLevel::Simple, OptimizationLevel::Full] {
+        let mut engine = Engine::new();
+        engine.set_optimization_level(level);
+
+        let mut scope = Scope::new();
+        scope.push_constant("x", 10 as INT);
+
+        let ast = engine.compile_with_scope(&scope, "let s = 0; for x in 0..3 { s += x } s + x").unwrap();
+        assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 13, "{level:?}");
+    }
+}
+
+#[cfg(not(feature = "no_index"))]
+#[test]
+fn test_optimizer_for_loop_counter_shadows_constant() {
+    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+        let mut engine = Engine::new();
+        engine.set_optimization_level(level);
+
+        assert_eq!(engine.eval::<INT>("const x = 10; let s = 0; for (v, x) in [7, 8] { s += x } s").unwrap(), 1, "{level:?}");
+        assert_eq!(engine.eval::<INT>("const x = 10; let s = 0; for (v, x) in [7, 8] { s += x } s + x").unwrap(), 11, "{level:?}");
+    }
+
+    for level in [OptimizationLevel::Simple, OptimizationLevel::Full] {
+        let mut engine = Engine::new();
+        engine.set_optimization_level(level);
+
+        let mut scope = Scope::new();
+        scope.push_constant("x", 10 as INT);
+
+        let ast = engine.compile_with_scope(&scope, "let s = 0; for (v, x) in [7, 8] { s += x } s + x").unwrap();
+        assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 11, "{level:?}");
+    }
+}
+
+#[test]
+fn test_optimizer_catch_var_shadows_constant() {
+    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+        let mut engine = Engine::new();
+        engine.set_optimization_level(level);
+
+        assert_eq!(engine.eval::<INT>("const x = 10; let r = 0; try { throw 1 } catch (x) { r = x } r").unwrap(), 1, "{level:?}");
+        assert_eq!(engine.eval::<INT>("const x = 10; let r = 0; try { throw 1 } catch (x) { r = x } r + x").unwrap(), 11, "{level:?}");
+    }
+
+    for level in [OptimizationLevel::Simple, OptimizationLevel::Full] {
+        let mut engine = Engine::new();
+        engine.set_optimization_level(level);
+
+        let mut scope = Scope::new();
+        scope.push_constant("x", 10 as INT);
+
+        let ast = engine.compile_with_scope(&scope, "let r = 0; try { throw 1 } catch (x) { r = x } r + x").unwrap();
+        assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 11, "{level:?}");
+    }
+}
