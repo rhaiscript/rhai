@@ -64,6 +64,28 @@ fn test_blobs_retain_nothing() {
 }
 
 #[test]
+fn test_blobs_splice_insert() {
+    let engine = Engine::new();
+
+    let mut scope = Scope::new();
+    scope.push("x", Blob::from_iter([1, 2, 3, 4, 5]));
+    scope.push("y", Blob::from_iter([8, 9]));
+
+    // An empty portion inserts at the start position without replacing anything
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "splice(x, 2, 0, y); x").unwrap(), [1, 2, 8, 9, 3, 4, 5]);
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "splice(x, 2, -1, y); x").unwrap(), [1, 2, 8, 9, 3, 4, 5]);
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "splice(x, 0, 0, y); x").unwrap(), [8, 9, 1, 2, 3, 4, 5]);
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "splice(x, -1, 0, y); x").unwrap(), [1, 2, 3, 4, 8, 9, 5]);
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "splice(x, 2..2, y); x").unwrap(), [1, 2, 8, 9, 3, 4, 5]);
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "splice(x, 2..=1, y); x").unwrap(), [1, 2, 8, 9, 3, 4, 5]);
+    // A start position at or past the end appends
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "splice(x, 5, 0, y); x").unwrap(), [1, 2, 3, 4, 5, 8, 9]);
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "splice(x, 9, 2, y); x").unwrap(), [1, 2, 3, 4, 5, 8, 9]);
+    // A non-empty portion is replaced
+    assert_eq!(engine.eval_with_scope::<Blob>(&mut scope.clone(), "splice(x, 1, 3, y); x").unwrap(), [1, 8, 9, 5]);
+}
+
+#[test]
 fn test_blobs_empty_inclusive_range() {
     let engine = Engine::new();
 

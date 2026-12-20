@@ -612,7 +612,7 @@ pub mod blob_functions {
 
         let (start, len) = calc_offset_len(blob.len(), start, len);
 
-        if len == 0 {
+        if start >= blob.len() {
             blob.extend(replace);
         } else {
             blob.splice(start..start + len, replace);
