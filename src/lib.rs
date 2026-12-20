@@ -243,6 +243,8 @@ pub use engine::{Engine, OP_CONTAINS, OP_EQUALS};
 pub use eval::EvalContext;
 #[cfg(not(feature = "no_ast"))]
 pub use eval::EvalContextFrameGuard;
+#[cfg(not(feature = "unchecked"))]
+pub use eval::{ARRAY_CONTAINER_WEIGHT, MAP_CONTAINER_WEIGHT};
 #[cfg(not(feature = "no_function"))]
 #[cfg(not(feature = "no_object"))]
 use func::calc_typed_method_hash;

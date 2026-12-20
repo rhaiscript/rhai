@@ -19,6 +19,8 @@ pub use cache::Caches;
 pub use cache::FnResolutionCache;
 pub use cache::FnResolutionCacheEntry;
 #[cfg(not(feature = "unchecked"))]
+pub use data_check::{ARRAY_CONTAINER_WEIGHT, MAP_CONTAINER_WEIGHT};
+#[cfg(not(feature = "unchecked"))]
 #[cfg(not(feature = "no_index"))]
 pub use data_check::calc_array_sizes;
 #[cfg(not(feature = "unchecked"))]
