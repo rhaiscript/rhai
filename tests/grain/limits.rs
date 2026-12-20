@@ -55,19 +55,12 @@ fn chain_mutations_check_root_map_size() {
     for (setup, mutation, oversized) in cases {
         let base_size = if setup.contains("[#{a:1,b:2}, #{c:3,d:4}]") {
             404
-        } else if setup.contains("child: #{")
-            || setup.contains("[#{a:1,b:2,c:3,d:4}]")
-            || setup.contains("child: [#{")
-        {
+        } else if setup.contains("child: #{") || setup.contains("[#{a:1,b:2,c:3,d:4}]") || setup.contains("child: [#{") {
             204
         } else {
             4
         };
-        let extra = if mutation.contains("#{x:42}") || mutation.contains("grow_array()") {
-            201
-        } else {
-            1
-        };
+        let extra = if mutation.contains("#{x:42}") || mutation.contains("grow_array()") { 201 } else { 1 };
         for limit in [base_size, base_size + extra, 0] {
             let mut engine = Engine::new();
             engine.set_max_map_size(limit);
