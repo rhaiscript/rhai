@@ -38,5 +38,5 @@ impl<Text, Edges: AsRef<[usize]>> Instruction<Text, Edges> {
 }
 
 fn marker(token: &str) -> bool {
-    matches!(token, "$ident$" | "$expr$" | "$block$")
+    matches!(token, "$ident$" | "$expr$" | "$block$" | "$raw$")
 }

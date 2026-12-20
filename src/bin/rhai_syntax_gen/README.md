@@ -164,6 +164,7 @@ The supported markers are:
 | `$expr$` | `SyntaxCaptureValue::Expression`: an unevaluated expression |
 | `$ident$` | `SyntaxCaptureValue::Expression`: an identifier expression |
 | `$block$` | `SyntaxCaptureValue::Expression`: an unevaluated block |
+| `$raw$` | `SyntaxCaptureValue::Raw`: text accumulated by a character callback |
 
 For example:
 
@@ -197,11 +198,65 @@ For an identifier, `get_string_value()` yields its spelling. By contrast,
 evaluating the identifier expression asks Rhai for that variable's value and
 can fail if the variable is not defined.
 
+### Raw text
+
+`$raw$` reads the script one Unicode character at a time without tokenizing
+it. A raw rule's registration takes an additional character callback after
+the evaluation handler:
+
+```ungram
+RawText = 'raw_text' '{' text:'$raw$'
+```
+
+```rust
+generated_syntax::register_raw_text(
+    &mut engine,
+    |_, captures| {
+        let Some(capture) = captures.captures.iter().find(|c| c.name == "text") else {
+            return Err("missing raw text".into());
+        };
+        match capture.value {
+            generated_syntax::SyntaxCaptureValue::Raw(text) => Ok(text.to_owned().into()),
+            _ => Err("expected raw text".into()),
+        }
+    },
+    |text, ch| {
+        if ch == '}' {
+            false
+        } else {
+            text.push(ch);
+            true
+        }
+    },
+)?;
+```
+
+The callback runs during script compilation, with a mutable accumulator and
+the newly read character. Return `true` to read another character or `false`
+to finish the marker. The character is always consumed; add it to the
+accumulator if it belongs in the capture. A consumed terminator cannot also
+match a following literal; in particular, add a separate `;` when one is
+needed to terminate the surrounding Rhai statement. Each `$raw$` starts with an empty
+accumulator. Captured text is delivered as a borrowed `Raw` value during
+evaluation, including inside groups. Generated callback stubs include a
+`parse_<rule>_raw` function for raw rules. For a single-character terminator,
+`generated_syntax::raw_until('}')` is a shortcut for the callback above.
+
+Raw rules use Rhai's no-lookahead API. After the starting keyword they must
+be fixed sequences, with no alternatives or optional or variable-count
+repetitions. A raw rule cannot share its starting keyword with another rule.
+`$raw$` must immediately follow a literal, not another marker; a literal may
+separate an expression or other marker from it. Non-raw rules in the same
+grammar retain their usual lookahead behavior.
+
+If the callback never finishes before end-of-file, script compilation fails
+with an unterminated raw-text error.
+
 ### Literals and groups
 
-A label matching a single literal or marker produces `Literal` or
-`Expression`, respectively. A label matching zero or multiple segments
-produces `SyntaxCaptureValue::Group`, a slice in segment order:
+A label matching a single literal, expression marker, or raw marker produces
+`Literal`, `Expression`, or `Raw`, respectively. A label matching zero or
+multiple segments produces `SyntaxCaptureValue::Group`, a slice in segment order:
 
 ```ungram
 Inspect = 'inspect' group:('(' input:'$expr$' ')') 'then' body:'$block$'
@@ -291,7 +346,7 @@ callback files are write-once. A rule can contain:
 | Construct | Example |
 | --- | --- |
 | Literal token | `'find'`, `'('`, `')'` |
-| Marker | `'$ident$'`, `'$expr$'`, `'$block$'` |
+| Marker | `'$ident$'`, `'$expr$'`, `'$block$'`, `'$raw$'` |
 | Named capture | `value:'$expr$'`, `group:('(' '$expr$' ')')` |
 | Sequence or grouping | `'open' '(' '$expr$' ')'` |
 | Alternative | `('small' \| 'large')` |
@@ -395,7 +450,9 @@ especially expressions adjacent to clause keywords and postfix access after a
 completed syntax. Do not rely on the generator to implement a second Rhai
 expression parser.
 
-The generated parser uses `Engine::register_custom_syntax_with_state_raw`.
+The generated parser uses `Engine::register_custom_syntax_with_state_raw` for
+ordinary rules and `Engine::register_custom_syntax_without_look_ahead_raw`
+for rules containing `$raw$`.
 Custom operators or disabled symbols needed by the grammar must be registered
 on the engine by the embedding application, as required by that API.
 

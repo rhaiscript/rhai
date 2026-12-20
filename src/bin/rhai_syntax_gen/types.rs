@@ -21,11 +21,27 @@ pub enum SyntaxCaptureValue<'a> {
     Expression(&'a __rhai_syntax_gen_rhai::Expression<'a>),
     /// A literal token matched by the grammar.
     Literal(&'a str),
+    /// Text accumulated by the raw character callback.
+    Raw(&'a str),
     /// Segment values for a labeled group, in match order.
     ///
     /// Nested labels are also delivered as separate named captures. The slice
     /// borrows per-call scratch storage and cannot outlive the handler call.
     Group(&'a [SyntaxCaptureValue<'a>]),
+}
+
+/// Capture characters until `delimiter`, consuming but excluding it.
+pub fn raw_until(
+    delimiter: char,
+) -> impl Fn(&mut __rhai_syntax_gen_alloc::string::String, char) -> bool + Copy {
+    move |text, ch| {
+        if ch == delimiter {
+            false
+        } else {
+            text.push(ch);
+            true
+        }
+    }
 }
 
 /// A choice made by an alternative or bounded repetition in a generated syntax.

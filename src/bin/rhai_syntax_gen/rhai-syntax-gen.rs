@@ -31,6 +31,8 @@ pub struct GeneratedSyntax {
 pub struct GeneratedRule {
     /// Ungrammar node name.
     pub name: String,
+    /// Whether this rule contains a raw-text marker.
+    pub raw: bool,
 }
 
 /// Generate Rust custom-syntax registration from the supported ungrammar subset.
@@ -335,6 +337,13 @@ pub fn render_callback_stub(
     ));
     for rule in rules {
         let rust_name = rust_identifier(&rule.name);
+        if rule.raw {
+            output.push_str(&format!(
+                "pub fn parse_{rust_name}_raw(_text: &mut String, _ch: char) -> bool {{\n\
+                 \x20   todo!(\"implement the {rust_name} raw character callback\")\n\
+                 }}\n\n"
+            ));
+        }
         output.push_str(&format!(
             "pub fn handle_{rust_name}<'a>(\n\
              \x20   _context: &mut EvalContext,\n\
@@ -408,6 +417,22 @@ mod tests {
 
         let error = generate("Query = 'find' '$float$'").unwrap_err();
         assert!(error.contains("unsupported Rhai marker"));
+    }
+
+    #[test]
+    fn raw_rules_require_deterministic_unbuffered_sequences() {
+        for source in [
+            "Query = 'find' ('a' | 'b') '$raw$'",
+            "Query = 'find' 'a'? '$raw$'",
+            "Query = 'find' '$expr$' '$raw$'",
+            "Query = 'find' '$raw$'\nOther = 'find' 'other'",
+        ] {
+            assert!(generate(source).is_err(), "{source}");
+        }
+        let generated = generate("Raw = 'raw' text:'$raw$'\nOther = 'other' ('a' | 'b')").unwrap();
+        let stub = render_callback_stub(&generated.rules, "generated_syntax", "rhai");
+        assert!(stub.contains("pub fn parse_raw_raw("));
+        assert!(!stub.contains("pub fn parse_other_raw("));
     }
 
     #[test]
@@ -620,6 +645,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let rules = vec![GeneratedRule {
             name: "Find".to_string(),
+            raw: false,
         }];
         write_callback_stub(&path, &rules, "generated_syntax", "rhai", false).unwrap();
         std::fs::write(&path, "// handwritten implementation\n").unwrap();

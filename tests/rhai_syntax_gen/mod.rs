@@ -205,6 +205,151 @@ fn expanded_fixture_regenerates_without_changes() {
 }
 
 #[test]
+fn raw_captures_preserve_characters_and_multiple_segments() {
+    use generated::SyntaxCaptureValue::Raw;
+    let mut engine = rhai::Engine::new();
+    generated::register_raw_pair(
+        &mut engine,
+        |_, captures| {
+            let Raw(first) = captures.captures[0].value else { panic!("expected raw text") };
+            let Raw(second) = captures.captures[1].value else { panic!("expected raw text") };
+            Ok(format!("{first}|{second}").into())
+        },
+        generated::raw_until('}'),
+    )
+    .unwrap();
+    assert_eq!(engine.eval::<String>("raw_pair {  hé\\llo //?}{ }").unwrap(), "  hé\\llo //?| ");
+    assert_eq!(engine.eval::<String>("raw_pair {}{}").unwrap(), "|");
+}
+
+#[test]
+fn raw_capture_uses_callback_and_rejects_unterminated_input() {
+    use generated::SyntaxCaptureValue::Raw;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let mut engine = rhai::Engine::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let callback_calls = calls.clone();
+    generated::register_raw_text(
+        &mut engine,
+        |_, captures| {
+            let Raw(text) = captures.captures[0].value else { panic!("expected raw text") };
+            Ok(text.to_owned().into())
+        },
+        move |text, ch| {
+            callback_calls.fetch_add(1, Ordering::Relaxed);
+            if ch == '}' {
+                false
+            } else {
+                text.push(ch);
+                true
+            }
+        },
+    )
+    .unwrap();
+    let ast = engine.compile("raw_text {a\nβ }").unwrap();
+    assert_eq!(calls.load(Ordering::Relaxed), 5);
+    for _ in 0..2 {
+        assert_eq!(engine.eval_ast::<String>(&ast).unwrap(), "a\nβ ");
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 5);
+    for source in ["raw_text {", "raw_text {unfinished", "raw_text {multi\nline"] {
+        let error = engine.compile(source).unwrap_err();
+        assert!(error.to_string().contains("unterminated raw text"), "{error}");
+    }
+    let error = engine.compile("raw_text {multi\nline").unwrap_err();
+    #[cfg(not(feature = "no_position"))]
+    assert_eq!(error.position().line(), Some(2));
+    #[cfg(feature = "no_position")]
+    assert_eq!(error.position().line(), None);
+}
+
+#[test]
+fn raw_direct_and_adjacent_expression_captures() {
+    use generated::SyntaxCaptureValue::{Expression, Raw};
+    let mut engine = rhai::Engine::new();
+    let scan = |text: &mut String, ch| {
+        if ch == ';' {
+            false
+        } else {
+            text.push(ch);
+            true
+        }
+    };
+    generated::register_raw_direct(
+        &mut engine,
+        |_, captures| {
+            let Raw(text) = captures.captures[0].value else { panic!("expected raw text") };
+            Ok(text.to_owned().into())
+        },
+        scan,
+    )
+    .unwrap();
+    assert_eq!(engine.eval::<String>("raw_direct hello !;").unwrap(), " hello !");
+
+    generated::register_raw_mixed(
+        &mut engine,
+        |context, captures| {
+            let [input, text, value] = captures.captures else { panic!("wrong captures") };
+            let (Expression(input), Raw(text), Expression(value)) = (input.value, text.value, value.value) else { panic!("wrong capture types") };
+            let a = context.eval_expression_tree(input)?.as_int()?;
+            let b = context.eval_expression_tree(value)?.as_int()?;
+            Ok(format!("{a}:{text}:{b}").into())
+        },
+        scan,
+    )
+    .unwrap();
+    assert_eq!(engine.eval::<String>("raw_mixed 40 + 2 {hello; then 21 * 2").unwrap(), "42:hello:42");
+}
+
+#[test]
+fn raw_captures_work_inside_groups() {
+    use generated::SyntaxCaptureValue::{Group, Literal, Raw};
+    let mut engine = rhai::Engine::new();
+    generated::register_raw_group(
+        &mut engine,
+        |_, captures| {
+            assert!(matches!(captures.captures[0].value, Raw("x\0🙂")));
+            assert!(matches!(captures.captures[1].value, Group([Literal("{"), Raw("x\0🙂")])));
+            Ok(rhai::Dynamic::UNIT)
+        },
+        generated::raw_until('}'),
+    )
+    .unwrap();
+    engine.run("raw_group {x\0🙂} end").unwrap();
+}
+
+#[test]
+fn raw_capture_survives_grain_serialization() {
+    use generated::SyntaxCaptureValue::Raw;
+    use rhai::grain::{Compiler, Program, Vm};
+    let mut engine = rhai::Engine::new();
+    generated::register_raw_text(
+        &mut engine,
+        |_, captures| {
+            let Raw(text) = captures.captures[0].value else { panic!("expected raw text") };
+            Ok(text.to_owned().into())
+        },
+        |text, ch| {
+            if ch == '}' {
+                false
+            } else {
+                text.push(ch);
+                true
+            }
+        },
+    )
+    .unwrap();
+    let ast = engine.compile("raw_text {hello 🌍}").unwrap();
+    let program = Compiler::new().compile(&ast);
+    let bytes = program.write().unwrap();
+    let program = Program::read(&bytes).unwrap();
+    assert_eq!(Vm::new(&engine).eval_with_scope(&mut rhai::Scope::new(), &program).unwrap().cast::<String>(), "hello 🌍");
+}
+
+#[test]
 fn generated_registration_parses_captures_and_postfix_access() {
     use generated::SyntaxCaptureValue::{Expression, Group, Literal};
     use rhai::{Dynamic, Engine, Map, INT};

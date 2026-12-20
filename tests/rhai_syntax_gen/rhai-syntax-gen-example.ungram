@@ -22,3 +22,9 @@ GraphStress = 'graph_stress' ('item' item:'$ident$' | 'item' '(' value:'$expr$' 
 NestedGraph = 'nested_graph' (outer:('begin' (inner:('entry' name:'$ident$')){1,3} 'done')){1,3}
 GraphReference = (head:'graph_ref' | head:'another_graph_ref') SharedPart{2}
 SharedPart = 'segment' value:'$ident$'
+
+RawText = 'raw_text' '{' text:'$raw$'
+RawPair = 'raw_pair' '{' first:'$raw$' '{' second:'$raw$'
+RawDirect = 'raw_direct' text:'$raw$'
+RawMixed = 'raw_mixed' input:'$expr$' '{' text:'$raw$' 'then' value:'$expr$'
+RawGroup = 'raw_group' group:('{' text:'$raw$') 'end'

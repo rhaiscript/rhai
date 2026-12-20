@@ -618,6 +618,15 @@ impl Engine {
     /// * `Ok(Some(symbol))`: the next symbol to match, which can also be `$expr$`, `$ident$` or `$block$` etc.
     ///    `$raw$` can be returned such that the next character in the script text is returned without any processing.
     /// * `Err(ParseError)`: error that is reflected back to the [`Engine`], normally `ParseError(ParseErrorType::BadInput(LexError::ImproperSymbol(message)), Position::NONE)` to indicate a syntax error, but it can be any [`ParseError`][crate::ParseError].
+    ///
+    /// # `$raw$` EOF Handling
+    ///
+    /// When a requested `$raw$` character reaches EOF, an empty string is appended to `symbols` and the parsing function
+    /// is called once more.
+    ///
+    /// The parsing function may finish with `Ok(None)` or report an error.
+    ///
+    /// Returning `Ok(Some(_))` at EOF results in an unexpected EOF error.
     #[cfg(not(feature = "no_ast"))]
     pub fn register_custom_syntax_without_look_ahead_raw(
         &mut self,

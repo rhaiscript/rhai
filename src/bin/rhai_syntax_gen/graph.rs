@@ -39,6 +39,7 @@ pub(super) struct Graph {
     tokens: Vec<String>,
     token_ids: BTreeMap<String, usize>,
     roots: Vec<usize>,
+    raw_nodes: Vec<bool>,
 }
 
 impl Graph {
@@ -82,6 +83,7 @@ impl Graph {
                 )
                 .map_err(|error| format!("rule `{}`: {error}", data.name))?;
             graph.roots.push(root);
+            let raw = graph.raw_nodes[root];
             let first = graph.closure([(root, 1)], &mut budget)?;
             let mut first_tokens = BTreeSet::new();
             for (position, count) in first {
@@ -105,6 +107,7 @@ impl Graph {
             }
             rules.push(GeneratedRule {
                 name: data.name.clone(),
+                raw,
             });
         }
 
@@ -115,6 +118,16 @@ impl Graph {
             .into_iter()
             .map(|(token, (owners, seeds))| {
                 let text = &graph.tokens[token];
+                if owners.iter().any(|&owner| rules[owner].raw) {
+                    if owners.len() != 1 {
+                        return Err(format!(
+                            "keyword `{text}`: raw syntax cannot share a keyword with another rule"
+                        ));
+                    }
+                    graph
+                        .validate_raw_sequence(seeds.clone(), &mut budget)
+                        .map_err(|error| format!("keyword `{text}`: {error}"))?;
+                }
                 graph
                     .validate(seeds, &mut budget)
                     .map_err(|error| format!("keyword `{text}`: {error}"))?;
@@ -140,8 +153,42 @@ impl Graph {
                 "grammar exceeds the {MAX_GRAPH_NODES}-node syntax graph limit"
             ));
         }
+        let raw = match &instruction {
+            Instruction::Token(token, next) => {
+                self.tokens[*token] == "$raw$" || self.raw_nodes[*next]
+            }
+            other => other.epsilon().map_or(false, |children| {
+                children.iter().any(|&child| self.raw_nodes[child])
+            }),
+        };
         self.nodes.push(instruction);
+        self.raw_nodes.push(raw);
         Ok(index)
+    }
+
+    fn validate_raw_sequence(&self, seeds: Frontier, budget: &mut Budget) -> Result<(), String> {
+        let mut frontier = self.closure(seeds, budget)?;
+        let mut previous_marker = false;
+        loop {
+            if frontier.len() != 1 || frontier[0].1 != 1 {
+                return Err(
+                    "raw syntax requires a fixed sequence without alternatives or optional clauses"
+                        .into(),
+                );
+            }
+            match self.nodes[frontier[0].0] {
+                Instruction::Accept(_) => return Ok(()),
+                Instruction::Token(token, next) => {
+                    let text = self.tokens[token].as_str();
+                    if text == "$raw$" && previous_marker {
+                        return Err("`$raw$` must follow a literal, not another marker".into());
+                    }
+                    previous_marker = marker(text);
+                    frontier = self.closure([(next, 1)], budget)?;
+                }
+                _ => unreachable!("closure contains only tokens and accepting nodes"),
+            }
+        }
     }
 
     // Build backwards: `next` is the continuation after this rule, and the
@@ -170,7 +217,7 @@ impl Graph {
                 let text = &grammar[*token].name;
                 if text.len() > 1 && text.starts_with('$') && text.ends_with('$') && !marker(text) {
                     return Err(format!(
-                        "unsupported Rhai marker `{text}`; supported markers are `$ident$`, `$expr$`, and `$block$`"
+                        "unsupported Rhai marker `{text}`; supported markers are `$ident$`, `$expr$`, `$block$`, and `$raw$`"
                     ));
                 }
                 let token = *self.token_ids.entry(text.clone()).or_insert_with(|| {
@@ -382,7 +429,7 @@ impl Graph {
         let overlap = markers.iter().any(|&operation| {
             tokens.clone().any(|token| match (operation, token) {
                 (a, b) if a == b => false,
-                ("$expr$", _) => true,
+                ("$expr$" | "$raw$", _) => true,
                 ("$block$", "{") => true,
                 ("$ident$", literal) if !marker(literal) => literal
                     .chars()
@@ -469,6 +516,7 @@ impl Graph {
                 &mut output,
                 &rust_identifier(&rule.name),
                 &[owner],
+                rules,
                 selected,
             );
         }
@@ -477,6 +525,7 @@ impl Graph {
                 &mut output,
                 &rust_identifier(&keyword.text),
                 &keyword.owners,
+                rules,
                 std::iter::once(keyword),
             );
         }
@@ -488,22 +537,36 @@ impl Graph {
         output: &mut String,
         name: &str,
         owners: &[usize],
+        rules: &[GeneratedRule],
         keywords: impl Iterator<Item = &'a Keyword>,
     ) {
         use std::fmt::Write;
-        let generics = owners
+        let mut generics = owners
             .iter()
             .map(|index| format!("H{index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let args = owners
+            .collect::<Vec<_>>();
+        let mut args = owners
             .iter()
             .map(|index| format!("handler_{index}: H{index}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect::<Vec<_>>();
+        for &index in owners {
+            if rules[index].raw {
+                generics.push(format!("R{index}"));
+                args.push(format!("raw_{index}: R{index}"));
+            }
+        }
+        let generics = generics.join(", ");
+        let args = args.join(", ");
         writeln!(output, "\npub fn register_{name}<{generics}>(engine: &mut Engine, {args}) -> Result<(), ParseError>\nwhere").unwrap();
         for index in owners {
             writeln!(output, "H{index}: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,").unwrap();
+            if rules[*index].raw {
+                writeln!(
+                    output,
+                    "R{index}: Fn(&mut String, char) -> bool + Send + Sync + 'static,"
+                )
+                .unwrap();
+            }
         }
         output.push_str("{\n");
         for index in owners {
@@ -512,6 +575,9 @@ impl Graph {
                 "let handler_{index} = Shared::new(handler_{index});"
             )
             .unwrap();
+            if rules[*index].raw {
+                writeln!(output, "let raw_{index} = Shared::new(raw_{index});").unwrap();
+            }
         }
         for keyword in keywords {
             let selected = owners
@@ -532,7 +598,12 @@ impl Graph {
                 .unwrap();
             }
             let keyword = &keyword.text;
-            writeln!(output, "let parse = syntax_parser(engine, {keyword:?}, &{roots:?})?;\nengine.register_custom_syntax_with_state_raw({keyword:?}, parse, false, move |context, inputs, state| {{\neval_syntax(context, inputs, state, |context, owner, captures| match owner {{").unwrap();
+            if rules[selected[0]].raw {
+                let index = selected[0];
+                writeln!(output, "let raw_{index} = Shared::clone(&raw_{index});\nlet parse = syntax_raw_parser(engine, {keyword:?}, &{roots:?}, move |text, ch| raw_{index}(text, ch))?;\nengine.register_custom_syntax_without_look_ahead_raw({keyword:?}, parse, false, move |context, inputs, state| {{\neval_syntax(context, inputs, state, |context, owner, captures| match owner {{").unwrap();
+            } else {
+                writeln!(output, "let parse = syntax_parser(engine, {keyword:?}, &{roots:?})?;\nengine.register_custom_syntax_with_state_raw({keyword:?}, parse, false, move |context, inputs, state| {{\neval_syntax(context, inputs, state, |context, owner, captures| match owner {{").unwrap();
+            }
             for &index in &selected {
                 writeln!(output, "{index} => handler_{index}(context, captures),").unwrap();
             }

@@ -32,6 +32,8 @@ struct ParseProgress {
     // Append-only arena: positions that share a history share its back-pointers
     // instead of cloning their path. Only the accepting chain is persisted.
     trace: Vec<Cursor>,
+    raw: Vec<String>,
+    raw_active: Option<(usize, String)>,
 }
 
 impl ParseProgress {
@@ -113,7 +115,18 @@ impl ParseProgress {
             encoded.push(char::from_u32(0x10000 + node as u32)?);
             cursor = previous.map(|index| self.trace[index]);
         }
-        (!encoded.is_empty()).then_some(encoded)
+        if encoded.is_empty() {
+            return None;
+        }
+        if !self.raw.is_empty() {
+            // Separate the instruction trace from byte-length-prefixed raw text.
+            encoded.push('\0');
+            for text in &self.raw {
+                encoded.push_str(&format!("{}:", text.len()));
+                encoded.push_str(text);
+            }
+        }
+        Some(encoded)
     }
 }
 
@@ -121,14 +134,11 @@ fn syntax_error(token: &str, message: impl Into<String>) -> ParseError {
     LexError::ImproperSymbol(token.into(), message.into()).into_err(Position::NONE)
 }
 
-fn syntax_parser(
+fn parser_start(
     engine: &mut Engine,
     keyword: &'static str,
     roots: &'static [usize],
-) -> Result<
-    impl Fn(&[ImmutableString], &str, &mut Dynamic) -> Result<Option<ImmutableString>, ParseError>,
-    ParseError,
-> {
+) -> Result<(ParseProgress, BTreeMap<usize, ImmutableString>), ParseError> {
     let keyword_id = TOKENS
         .iter()
         .position(|&token| token == keyword)
@@ -157,6 +167,18 @@ fn syntax_parser(
         }
     }
 
+    Ok((initial, tokens))
+}
+
+fn syntax_parser(
+    engine: &mut Engine,
+    keyword: &'static str,
+    roots: &'static [usize],
+) -> Result<
+    impl Fn(&[ImmutableString], &str, &mut Dynamic) -> Result<Option<ImmutableString>, ParseError>,
+    ParseError,
+> {
+    let (initial, tokens) = parser_start(engine, keyword, roots)?;
     Ok(
         move |_: &[ImmutableString], lookahead: &str, state: &mut Dynamic| {
             if state.is_unit() {
@@ -184,6 +206,70 @@ fn syntax_parser(
             Ok(None)
         },
     )
+}
+
+fn syntax_raw_parser(
+    engine: &mut Engine,
+    keyword: &'static str,
+    roots: &'static [usize],
+    raw: impl Fn(&mut String, char) -> bool,
+) -> Result<
+    impl Fn(&[ImmutableString], &mut Dynamic) -> Result<Option<ImmutableString>, ParseError>,
+    ParseError,
+> {
+    let (initial, tokens) = parser_start(engine, keyword, roots)?;
+    Ok(move |symbols: &[ImmutableString], state: &mut Dynamic| {
+        if state.is_unit() {
+            *state = Dynamic::from(initial.clone());
+        }
+        let mut progress = state
+            .write_lock::<ParseProgress>()
+            .ok_or_else(|| syntax_error(keyword, "invalid syntax parser state"))?;
+        if let Some((token, mut text)) = progress.raw_active.take() {
+            if symbols.last().map_or(false, |symbol| symbol.is_empty()) {
+                return Err(syntax_error(keyword, format!("unterminated raw text in `{keyword}` syntax")));
+            }
+            let mut chars = symbols
+                .last()
+                .ok_or_else(|| syntax_error(keyword, "missing raw character"))?
+                .chars();
+            let ch = chars.next().ok_or_else(|| syntax_error(keyword, "missing raw character"))?;
+            if chars.next().is_some() {
+                return Err(syntax_error(keyword, "invalid raw character"));
+            }
+            if raw(&mut text, ch) {
+                progress.raw_active = Some((token, text));
+                let marker = tokens
+                    .get(&token)
+                    .ok_or_else(|| syntax_error(keyword, "invalid syntax graph token"))?;
+                return Ok(Some(marker.clone()));
+            }
+            progress.raw.push(text);
+            progress.advance(token);
+        }
+        if let Some(token) = progress.frontier.iter().find_map(|&(node, _)| {
+            match GRAPH[node] {
+                Instruction::Token(token, _) => Some(token),
+                _ => None,
+            }
+        }) {
+            let text = tokens
+                .get(&token)
+                .ok_or_else(|| syntax_error(keyword, "invalid syntax graph token"))?;
+            if TOKENS[token] == "$raw$" {
+                progress.raw_active = Some((token, String::new()));
+            } else {
+                progress.advance(token);
+            }
+            return Ok(Some(text.clone()));
+        }
+        let trace = progress.finish().ok_or_else(|| {
+            syntax_error(keyword, format!("unexpected end of `{keyword}` syntax"))
+        })?;
+        drop(progress);
+        *state = trace.into();
+        Ok(None)
+    })
 }
 
 // Evaluation must not allocate for typical syntaxes: a custom syntax may run
@@ -305,22 +391,23 @@ fn eval_syntax<'a>(
     let invalid = || -> Box<EvalAltResult> { "invalid custom syntax capture trace".into() };
     let trace = state
         .read_lock::<ImmutableString>()
-        .ok_or("invalid custom syntax parser state")?;
-    let size = measure_trace(&trace).ok_or_else(invalid)?;
+        .ok_or("invalid or unfinished custom syntax parser state")?;
+    let (steps, raw) = trace.split_once('\0').unwrap_or((&trace, ""));
+    let size = measure_trace(steps).ok_or_else(invalid)?;
     let mut values = Scratch::new(size.values, SyntaxCaptureValue::Literal(""));
     let mut spans = Scratch::new(size.spans, ("", 0, 0));
     let mut branches = Scratch::new(size.branches, UNSET_BRANCH);
     let mut frames = Scratch::new(size.frames, Frame::Group(0));
     let (owner, branch_count) = decode_syntax(
         inputs,
-        &trace,
+        steps,
+        raw,
         &mut values,
         &mut spans,
         &mut branches,
         &mut frames,
     )
     .ok_or_else(invalid)?;
-    drop(trace);
 
     // Captures borrow `values`, so build them only after decoding finished.
     // Nested spans are contiguous ranges of the same flat buffer.
@@ -356,6 +443,7 @@ fn eval_syntax<'a>(
 fn decode_syntax<'a>(
     inputs: &'a [Expression<'a>],
     trace: &str,
+    mut raw: &'a str,
     values: &mut [SyntaxCaptureValue<'a>],
     spans: &mut [Span],
     branches: &mut [SyntaxBranch],
@@ -369,9 +457,14 @@ fn decode_syntax<'a>(
         match *trace_node(step)? {
             Instruction::Token(token, _) => {
                 let text = TOKENS[token];
-                // An unnamed marker still consumes one expression input.
-                // Literals (including the starting keyword) consume none.
-                let value = if marker(text) {
+                // Unnamed markers still consume their corresponding input.
+                let value = if text == "$raw$" {
+                    let (length, rest) = raw.split_once(':')?;
+                    let length = length.parse::<usize>().ok()?;
+                    let value = rest.get(..length)?;
+                    raw = rest.get(length..)?;
+                    SyntaxCaptureValue::Raw(value)
+                } else if marker(text) {
                     SyntaxCaptureValue::Expression(inputs.next()?)
                 } else {
                     SyntaxCaptureValue::Literal(text)
@@ -418,7 +511,7 @@ fn decode_syntax<'a>(
                     *branches.get_mut(slot)? = SyntaxBranch { label, choice };
                 }
             }
-            Instruction::Accept(owner) if depth == 0 && inputs.next().is_none() => {
+            Instruction::Accept(owner) if depth == 0 && inputs.next().is_none() && raw.is_empty() => {
                 // A complete trace balances every capture and repeat and
                 // accounts for every marker input before dispatching.
                 if trace.next().is_some() || span_count != spans.len() {

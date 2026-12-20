@@ -448,8 +448,8 @@ fn test_custom_syntax_raw_interpolation() {
 
             // At every iteration, the last symbol is the new one
             let r = match symbols.last().unwrap().as_str() {
-                // Terminate parsing when we see `;`
-                ";" => None,
+                // Terminate parsing when we see `;` or reach end-of-input
+                ";" | "" => None,
                 // Variable substitution -- parse the following as a block
                 "{" => Some(inner_str.clone()),
                 // Block parsed, replace it with `?` as parameter
@@ -507,6 +507,50 @@ fn test_custom_syntax_raw_interpolation() {
             .unwrap(),
         "SELECT  *   FROM   //table//  WHERE  id=? AND   value <= ?\n123\n42"
     );
+}
+
+#[test]
+fn test_custom_syntax_raw_eof_notification() {
+    let mut engine = Engine::new();
+    engine.register_custom_syntax_without_look_ahead_raw(
+        "read_raw",
+        |symbols, state| {
+            if symbols.last().map_or(false, |symbol| symbol.is_empty()) {
+                let text = symbols.iter().skip(1).map(AsRef::<str>::as_ref).collect::<String>();
+                *state = text.into();
+                Ok(None)
+            } else {
+                Ok(Some("$raw$".into()))
+            }
+        },
+        false,
+        |_, _, state| Ok(state.clone()),
+    );
+    assert_eq!(engine.eval::<String>("read_raw").unwrap(), "");
+    assert_eq!(engine.eval::<String>("read_raw abc\nβ").unwrap(), " abc\nβ");
+    assert_eq!(engine.eval::<String>("read_raw \0β").unwrap(), " \0β");
+
+    engine.register_custom_syntax_without_look_ahead_raw(
+        "require_raw",
+        |symbols, _| {
+            if symbols.last().map_or(false, |symbol| symbol.is_empty()) {
+                Err(LexError::ImproperSymbol("raw".into(), "missing terminator".into()).into_err(Position::NONE))
+            } else {
+                Ok(Some("$raw$".into()))
+            }
+        },
+        false,
+        |_, _, _| Ok(Dynamic::UNIT),
+    );
+    let error = engine.compile("require_raw\nabc").unwrap_err();
+    assert!(error.to_string().contains("missing terminator"));
+    #[cfg(not(feature = "no_position"))]
+    assert_eq!(error.position().line(), Some(2));
+    #[cfg(feature = "no_position")]
+    assert_eq!(error.position().line(), None);
+
+    engine.register_custom_syntax_without_look_ahead_raw("more_raw", |_, _| Ok(Some("$raw$".into())), false, |_, _, _| Ok(Dynamic::UNIT));
+    assert!(matches!(engine.compile("more_raw").unwrap_err().err_type(), ParseErrorType::UnexpectedEOF));
 }
 
 /// Regression test: `Engine::compact_script` must preserve the body of custom

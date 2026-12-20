@@ -23,11 +23,27 @@ pub enum SyntaxCaptureValue<'a> {
     Expression(&'a __rhai_syntax_gen_rhai::Expression<'a>),
     /// A literal token matched by the grammar.
     Literal(&'a str),
+    /// Text accumulated by the raw character callback.
+    Raw(&'a str),
     /// Segment values for a labeled group, in match order.
     ///
     /// Nested labels are also delivered as separate named captures. The slice
     /// borrows per-call scratch storage and cannot outlive the handler call.
     Group(&'a [SyntaxCaptureValue<'a>]),
+}
+
+/// Capture characters until `delimiter`, consuming but excluding it.
+pub fn raw_until(
+    delimiter: char,
+) -> impl Fn(&mut __rhai_syntax_gen_alloc::string::String, char) -> bool + Copy {
+    move |text, ch| {
+        if ch == delimiter {
+            false
+        } else {
+            text.push(ch);
+            true
+        }
+    }
 }
 
 /// A choice made by an alternative or bounded repetition in a generated syntax.
@@ -104,7 +120,7 @@ impl<Text, Edges: AsRef<[usize]>> Instruction<Text, Edges> {
 }
 
 fn marker(token: &str) -> bool {
-    matches!(token, "$ident$" | "$expr$" | "$block$")
+    matches!(token, "$ident$" | "$expr$" | "$block$" | "$raw$")
 }
 // Generated custom-syntax parsing has two phases:
 //
@@ -140,6 +156,8 @@ struct ParseProgress {
     // Append-only arena: positions that share a history share its back-pointers
     // instead of cloning their path. Only the accepting chain is persisted.
     trace: Vec<Cursor>,
+    raw: Vec<String>,
+    raw_active: Option<(usize, String)>,
 }
 
 impl ParseProgress {
@@ -221,7 +239,18 @@ impl ParseProgress {
             encoded.push(char::from_u32(0x10000 + node as u32)?);
             cursor = previous.map(|index| self.trace[index]);
         }
-        (!encoded.is_empty()).then_some(encoded)
+        if encoded.is_empty() {
+            return None;
+        }
+        if !self.raw.is_empty() {
+            // Separate the instruction trace from byte-length-prefixed raw text.
+            encoded.push('\0');
+            for text in &self.raw {
+                encoded.push_str(&format!("{}:", text.len()));
+                encoded.push_str(text);
+            }
+        }
+        Some(encoded)
     }
 }
 
@@ -229,14 +258,11 @@ fn syntax_error(token: &str, message: impl Into<String>) -> ParseError {
     LexError::ImproperSymbol(token.into(), message.into()).into_err(Position::NONE)
 }
 
-fn syntax_parser(
+fn parser_start(
     engine: &mut Engine,
     keyword: &'static str,
     roots: &'static [usize],
-) -> Result<
-    impl Fn(&[ImmutableString], &str, &mut Dynamic) -> Result<Option<ImmutableString>, ParseError>,
-    ParseError,
-> {
+) -> Result<(ParseProgress, BTreeMap<usize, ImmutableString>), ParseError> {
     let keyword_id = TOKENS
         .iter()
         .position(|&token| token == keyword)
@@ -265,6 +291,18 @@ fn syntax_parser(
         }
     }
 
+    Ok((initial, tokens))
+}
+
+fn syntax_parser(
+    engine: &mut Engine,
+    keyword: &'static str,
+    roots: &'static [usize],
+) -> Result<
+    impl Fn(&[ImmutableString], &str, &mut Dynamic) -> Result<Option<ImmutableString>, ParseError>,
+    ParseError,
+> {
+    let (initial, tokens) = parser_start(engine, keyword, roots)?;
     Ok(
         move |_: &[ImmutableString], lookahead: &str, state: &mut Dynamic| {
             if state.is_unit() {
@@ -292,6 +330,70 @@ fn syntax_parser(
             Ok(None)
         },
     )
+}
+
+fn syntax_raw_parser(
+    engine: &mut Engine,
+    keyword: &'static str,
+    roots: &'static [usize],
+    raw: impl Fn(&mut String, char) -> bool,
+) -> Result<
+    impl Fn(&[ImmutableString], &mut Dynamic) -> Result<Option<ImmutableString>, ParseError>,
+    ParseError,
+> {
+    let (initial, tokens) = parser_start(engine, keyword, roots)?;
+    Ok(move |symbols: &[ImmutableString], state: &mut Dynamic| {
+        if state.is_unit() {
+            *state = Dynamic::from(initial.clone());
+        }
+        let mut progress = state
+            .write_lock::<ParseProgress>()
+            .ok_or_else(|| syntax_error(keyword, "invalid syntax parser state"))?;
+        if let Some((token, mut text)) = progress.raw_active.take() {
+            if symbols.last().map_or(false, |symbol| symbol.is_empty()) {
+                return Err(syntax_error(keyword, format!("unterminated raw text in `{keyword}` syntax")));
+            }
+            let mut chars = symbols
+                .last()
+                .ok_or_else(|| syntax_error(keyword, "missing raw character"))?
+                .chars();
+            let ch = chars.next().ok_or_else(|| syntax_error(keyword, "missing raw character"))?;
+            if chars.next().is_some() {
+                return Err(syntax_error(keyword, "invalid raw character"));
+            }
+            if raw(&mut text, ch) {
+                progress.raw_active = Some((token, text));
+                let marker = tokens
+                    .get(&token)
+                    .ok_or_else(|| syntax_error(keyword, "invalid syntax graph token"))?;
+                return Ok(Some(marker.clone()));
+            }
+            progress.raw.push(text);
+            progress.advance(token);
+        }
+        if let Some(token) = progress.frontier.iter().find_map(|&(node, _)| {
+            match GRAPH[node] {
+                Instruction::Token(token, _) => Some(token),
+                _ => None,
+            }
+        }) {
+            let text = tokens
+                .get(&token)
+                .ok_or_else(|| syntax_error(keyword, "invalid syntax graph token"))?;
+            if TOKENS[token] == "$raw$" {
+                progress.raw_active = Some((token, String::new()));
+            } else {
+                progress.advance(token);
+            }
+            return Ok(Some(text.clone()));
+        }
+        let trace = progress.finish().ok_or_else(|| {
+            syntax_error(keyword, format!("unexpected end of `{keyword}` syntax"))
+        })?;
+        drop(progress);
+        *state = trace.into();
+        Ok(None)
+    })
 }
 
 // Evaluation must not allocate for typical syntaxes: a custom syntax may run
@@ -413,22 +515,23 @@ fn eval_syntax<'a>(
     let invalid = || -> Box<EvalAltResult> { "invalid custom syntax capture trace".into() };
     let trace = state
         .read_lock::<ImmutableString>()
-        .ok_or("invalid custom syntax parser state")?;
-    let size = measure_trace(&trace).ok_or_else(invalid)?;
+        .ok_or("invalid or unfinished custom syntax parser state")?;
+    let (steps, raw) = trace.split_once('\0').unwrap_or((&trace, ""));
+    let size = measure_trace(steps).ok_or_else(invalid)?;
     let mut values = Scratch::new(size.values, SyntaxCaptureValue::Literal(""));
     let mut spans = Scratch::new(size.spans, ("", 0, 0));
     let mut branches = Scratch::new(size.branches, UNSET_BRANCH);
     let mut frames = Scratch::new(size.frames, Frame::Group(0));
     let (owner, branch_count) = decode_syntax(
         inputs,
-        &trace,
+        steps,
+        raw,
         &mut values,
         &mut spans,
         &mut branches,
         &mut frames,
     )
     .ok_or_else(invalid)?;
-    drop(trace);
 
     // Captures borrow `values`, so build them only after decoding finished.
     // Nested spans are contiguous ranges of the same flat buffer.
@@ -464,6 +567,7 @@ fn eval_syntax<'a>(
 fn decode_syntax<'a>(
     inputs: &'a [Expression<'a>],
     trace: &str,
+    mut raw: &'a str,
     values: &mut [SyntaxCaptureValue<'a>],
     spans: &mut [Span],
     branches: &mut [SyntaxBranch],
@@ -477,9 +581,14 @@ fn decode_syntax<'a>(
         match *trace_node(step)? {
             Instruction::Token(token, _) => {
                 let text = TOKENS[token];
-                // An unnamed marker still consumes one expression input.
-                // Literals (including the starting keyword) consume none.
-                let value = if marker(text) {
+                // Unnamed markers still consume their corresponding input.
+                let value = if text == "$raw$" {
+                    let (length, rest) = raw.split_once(':')?;
+                    let length = length.parse::<usize>().ok()?;
+                    let value = rest.get(..length)?;
+                    raw = rest.get(length..)?;
+                    SyntaxCaptureValue::Raw(value)
+                } else if marker(text) {
                     SyntaxCaptureValue::Expression(inputs.next()?)
                 } else {
                     SyntaxCaptureValue::Literal(text)
@@ -526,7 +635,7 @@ fn decode_syntax<'a>(
                     *branches.get_mut(slot)? = SyntaxBranch { label, choice };
                 }
             }
-            Instruction::Accept(owner) if depth == 0 && inputs.next().is_none() => {
+            Instruction::Accept(owner) if depth == 0 && inputs.next().is_none() && raw.is_empty() => {
                 // A complete trace balances every capture and repeat and
                 // accounts for every marker input before dispatching.
                 if trace.next().is_some() || span_count != spans.len() {
@@ -548,8 +657,8 @@ fn decode_syntax<'a>(
     }
     None
 }
-const TOKENS: &[&str] = &["ascending", "descending", "$ident$", "order", "$expr$", "where", "find", "$block$", "then", ")", "(", "inspect", "lookup", "command", "remove", "@", "choose", "short", "long", "small", "large", "multi", "]", "[", "select", "step", "repeat", "read_user", "tag", "capture_mix", "done", "item", "graph_stress", "entry", "begin", "nested_graph", "segment", "graph_ref", "another_graph_ref"];
-const RULE_NAMES: &[&str] = &["Find", "Inspect", "Lookup", "Remove", "Marker", "Choose", "Multi", "Select", "Repeat", "UserRead", "CaptureMix", "GraphStress", "NestedGraph", "GraphReference", "SharedPart"];
+const TOKENS: &[&str] = &["ascending", "descending", "$ident$", "order", "$expr$", "where", "find", "$block$", "then", ")", "(", "inspect", "lookup", "command", "remove", "@", "choose", "short", "long", "small", "large", "multi", "]", "[", "select", "step", "repeat", "read_user", "tag", "capture_mix", "done", "item", "graph_stress", "entry", "begin", "nested_graph", "segment", "graph_ref", "another_graph_ref", "$raw$", "{", "raw_text", "raw_pair", "raw_direct", "raw_mixed", "end", "raw_group"];
+const RULE_NAMES: &[&str] = &["Find", "Inspect", "Lookup", "Remove", "Marker", "Choose", "Multi", "Select", "Repeat", "UserRead", "CaptureMix", "GraphStress", "NestedGraph", "GraphReference", "SharedPart", "RawText", "RawPair", "RawDirect", "RawMixed", "RawGroup"];
 const GRAPH: &[SyntaxInstruction] = &{
 use Instruction::*;
 [
@@ -2244,6 +2353,49 @@ Close("value", 1686),
 Token(2, 1687),
 Open(1688),
 Token(36, 1689),
+Accept(15),
+Close("text", 1691),
+Token(39, 1692),
+Open(1693),
+Token(40, 1694),
+Token(41, 1695),
+Accept(16),
+Close("second", 1697),
+Token(39, 1698),
+Open(1699),
+Token(40, 1700),
+Close("first", 1701),
+Token(39, 1702),
+Open(1703),
+Token(40, 1704),
+Token(42, 1705),
+Accept(17),
+Close("text", 1707),
+Token(39, 1708),
+Open(1709),
+Token(43, 1710),
+Accept(18),
+Close("value", 1712),
+Token(4, 1713),
+Open(1714),
+Token(8, 1715),
+Close("text", 1716),
+Token(39, 1717),
+Open(1718),
+Token(40, 1719),
+Close("input", 1720),
+Token(4, 1721),
+Open(1722),
+Token(44, 1723),
+Accept(19),
+Token(45, 1725),
+Close("group", 1726),
+Close("text", 1727),
+Token(39, 1728),
+Open(1729),
+Token(40, 1730),
+Open(1731),
+Token(46, 1732),
 ]
 };
 
@@ -2520,6 +2672,111 @@ let parse = syntax_parser(engine, "segment", &[1690])?;
 engine.register_custom_syntax_with_state_raw("segment", parse, false, move |context, inputs, state| {
 eval_syntax(context, inputs, state, |context, owner, captures| match owner {
 14 => handler_14(context, captures),
+_ => Err("invalid custom syntax handler".into()),
+})
+});
+}
+Ok(())
+}
+
+pub fn register_raw_text<H15, R15>(engine: &mut Engine, handler_15: H15, raw_15: R15) -> Result<(), ParseError>
+where
+H15: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
+R15: Fn(&mut String, char) -> bool + Send + Sync + 'static,
+{
+let handler_15 = Shared::new(handler_15);
+let raw_15 = Shared::new(raw_15);
+{
+let handler_15 = Shared::clone(&handler_15);
+let raw_15 = Shared::clone(&raw_15);
+let parse = syntax_raw_parser(engine, "raw_text", &[1696], move |text, ch| raw_15(text, ch))?;
+engine.register_custom_syntax_without_look_ahead_raw("raw_text", parse, false, move |context, inputs, state| {
+eval_syntax(context, inputs, state, |context, owner, captures| match owner {
+15 => handler_15(context, captures),
+_ => Err("invalid custom syntax handler".into()),
+})
+});
+}
+Ok(())
+}
+
+pub fn register_raw_pair<H16, R16>(engine: &mut Engine, handler_16: H16, raw_16: R16) -> Result<(), ParseError>
+where
+H16: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
+R16: Fn(&mut String, char) -> bool + Send + Sync + 'static,
+{
+let handler_16 = Shared::new(handler_16);
+let raw_16 = Shared::new(raw_16);
+{
+let handler_16 = Shared::clone(&handler_16);
+let raw_16 = Shared::clone(&raw_16);
+let parse = syntax_raw_parser(engine, "raw_pair", &[1706], move |text, ch| raw_16(text, ch))?;
+engine.register_custom_syntax_without_look_ahead_raw("raw_pair", parse, false, move |context, inputs, state| {
+eval_syntax(context, inputs, state, |context, owner, captures| match owner {
+16 => handler_16(context, captures),
+_ => Err("invalid custom syntax handler".into()),
+})
+});
+}
+Ok(())
+}
+
+pub fn register_raw_direct<H17, R17>(engine: &mut Engine, handler_17: H17, raw_17: R17) -> Result<(), ParseError>
+where
+H17: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
+R17: Fn(&mut String, char) -> bool + Send + Sync + 'static,
+{
+let handler_17 = Shared::new(handler_17);
+let raw_17 = Shared::new(raw_17);
+{
+let handler_17 = Shared::clone(&handler_17);
+let raw_17 = Shared::clone(&raw_17);
+let parse = syntax_raw_parser(engine, "raw_direct", &[1711], move |text, ch| raw_17(text, ch))?;
+engine.register_custom_syntax_without_look_ahead_raw("raw_direct", parse, false, move |context, inputs, state| {
+eval_syntax(context, inputs, state, |context, owner, captures| match owner {
+17 => handler_17(context, captures),
+_ => Err("invalid custom syntax handler".into()),
+})
+});
+}
+Ok(())
+}
+
+pub fn register_raw_mixed<H18, R18>(engine: &mut Engine, handler_18: H18, raw_18: R18) -> Result<(), ParseError>
+where
+H18: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
+R18: Fn(&mut String, char) -> bool + Send + Sync + 'static,
+{
+let handler_18 = Shared::new(handler_18);
+let raw_18 = Shared::new(raw_18);
+{
+let handler_18 = Shared::clone(&handler_18);
+let raw_18 = Shared::clone(&raw_18);
+let parse = syntax_raw_parser(engine, "raw_mixed", &[1724], move |text, ch| raw_18(text, ch))?;
+engine.register_custom_syntax_without_look_ahead_raw("raw_mixed", parse, false, move |context, inputs, state| {
+eval_syntax(context, inputs, state, |context, owner, captures| match owner {
+18 => handler_18(context, captures),
+_ => Err("invalid custom syntax handler".into()),
+})
+});
+}
+Ok(())
+}
+
+pub fn register_raw_group<H19, R19>(engine: &mut Engine, handler_19: H19, raw_19: R19) -> Result<(), ParseError>
+where
+H19: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
+R19: Fn(&mut String, char) -> bool + Send + Sync + 'static,
+{
+let handler_19 = Shared::new(handler_19);
+let raw_19 = Shared::new(raw_19);
+{
+let handler_19 = Shared::clone(&handler_19);
+let raw_19 = Shared::clone(&raw_19);
+let parse = syntax_raw_parser(engine, "raw_group", &[1733], move |text, ch| raw_19(text, ch))?;
+engine.register_custom_syntax_without_look_ahead_raw("raw_group", parse, false, move |context, inputs, state| {
+eval_syntax(context, inputs, state, |context, owner, captures| match owner {
+19 => handler_19(context, captures),
 _ => Err("invalid custom syntax handler".into()),
 })
 });

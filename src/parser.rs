@@ -2578,7 +2578,14 @@ impl Engine {
                     }
 
                     match state.input.next().unwrap() {
-                        (Token::EOF, _) => break,
+                        (Token::EOF, pos) => {
+                            segments.push(self.get_interned_string(""));
+                            match parse_func(&segments, "", &mut user_state) {
+                                Ok(None) => break,
+                                Ok(Some(_)) => return Err(PERR::UnexpectedEOF.into_err(pos)),
+                                Err(err) => return Err(err.0.into_err(pos)),
+                            }
+                        }
                         (Token::UnprocessedRawChar(ch), _) => {
                             segments.push(ch.to_string().into());
 
