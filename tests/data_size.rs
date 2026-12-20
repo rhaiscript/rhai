@@ -27,9 +27,9 @@ fn test_map_template_size() {
 
     let ast = engine.compile("#{ a: #{ x: 1 }, b: input }").unwrap();
     scope.set_value("input", Map::new());
-    engine.set_max_map_size(203);
+    engine.set_max_map_size(403);
     assert_eq!(engine.eval_ast_with_scope::<Map>(&mut scope, &ast).unwrap().len(), 2);
-    engine.set_max_map_size(202);
+    engine.set_max_map_size(402);
     assert!(matches!(*engine.eval_ast_with_scope::<Map>(&mut scope, &ast).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
 
     #[cfg(not(feature = "no_index"))]
@@ -37,9 +37,9 @@ fn test_map_template_size() {
         engine.set_max_map_size(0);
         let ast = engine.compile("#{ a: [1, 2], b: input }").unwrap();
         scope.set_value("input", vec![rhai::Dynamic::from_int(3), rhai::Dynamic::from_int(4)]);
-        engine.set_max_array_size(104);
+        engine.set_max_array_size(204);
         assert_eq!(engine.eval_ast_with_scope::<Map>(&mut scope, &ast).unwrap().len(), 2);
-        engine.set_max_array_size(103);
+        engine.set_max_array_size(203);
         assert!(matches!(*engine.eval_ast_with_scope::<Map>(&mut scope, &ast).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
     }
 }
@@ -214,6 +214,8 @@ fn test_max_array_size() {
             .unwrap_err(),
         EvalAltResult::ErrorDataTooLarge(..)
     ));
+
+    engine.set_max_array_size(310);
 
     assert_eq!(
         engine

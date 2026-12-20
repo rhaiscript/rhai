@@ -257,7 +257,7 @@ pub mod array_functions {
         if _ctx.engine().max_array_size() > 0 {
             let pad = len - array.len();
             let (a, m, s) = crate::eval::calc_array_sizes(array);
-            let (ax, mx, sx) = crate::eval::calc_data_sizes(&item, true);
+            let (ax, mx, sx) = crate::eval::calc_nested_data_sizes(&item, true);
 
             // `pad` comes from the script, so saturate to keep the totals from wrapping
             _ctx.engine().throw_on_size((

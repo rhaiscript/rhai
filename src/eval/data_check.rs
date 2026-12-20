@@ -127,6 +127,34 @@ pub fn calc_data_sizes(value: &Dynamic, _top: bool) -> (usize, usize, usize) {
     }
 }
 
+/// Recursively calculate the sizes of a value when nested inside a container,
+/// including the container weight of `value` itself.
+#[inline]
+pub(crate) fn calc_nested_data_sizes(value: &Dynamic, top: bool) -> (usize, usize, usize) {
+    let (mut a, mut m, s) = calc_data_sizes(value, top);
+
+    match value.0 {
+        #[cfg(not(feature = "no_index"))]
+        Union::Array(..) => a += ARRAY_CONTAINER_WEIGHT,
+        #[cfg(not(feature = "no_object"))]
+        Union::Map(..) => m += MAP_CONTAINER_WEIGHT,
+        #[cfg(not(feature = "no_closure"))]
+        Union::Shared(..) if top => {
+            let guard = value.read_lock::<Dynamic>().unwrap();
+            match guard.0 {
+                #[cfg(not(feature = "no_index"))]
+                Union::Array(..) => a += ARRAY_CONTAINER_WEIGHT,
+                #[cfg(not(feature = "no_object"))]
+                Union::Map(..) => m += MAP_CONTAINER_WEIGHT,
+                _ => (),
+            }
+        }
+        _ => (),
+    }
+
+    (a, m, s)
+}
+
 impl Engine {
     /// Raise an error if any data size exceeds limit.
     ///

@@ -9,7 +9,7 @@ use crate::engine::KEYWORD_IS_SHARED;
 use crate::engine::{KEYWORD_FN_PTR_CALL, KEYWORD_FN_PTR_CURRY};
 #[cfg(not(feature = "unchecked"))]
 #[cfg(not(all(feature = "no_index", feature = "no_object")))]
-use crate::eval::calc_data_sizes;
+use crate::eval::calc_nested_data_sizes;
 use crate::eval::{Caches, GlobalRuntimeState};
 use crate::func::{get_builtin_binary_op_fn, get_builtin_op_assignment_fn};
 use crate::packages::string_basic::print_with_func_raw;
@@ -2039,6 +2039,8 @@ impl<'e> Vm<'e> {
             // Match the AST walker: read-only belongs to the source binding.
             rhs.set_access_mode(AccessMode::ReadWrite);
             *target = rhs;
+            #[cfg(not(feature = "unchecked"))]
+            self.engine.check_data_size(&*target, pos)?;
             return Ok(());
         };
 
@@ -3552,7 +3554,7 @@ impl<'e> Vm<'e> {
                 .last()
                 .ok_or_else(|| malformed("size check with no element".to_string()))?;
 
-            let delta = calc_data_sizes(value, true);
+            let delta = calc_nested_data_sizes(value, true);
 
             let total = self
                 .sizes
