@@ -9,7 +9,7 @@ use crate::engine::KEYWORD_IS_SHARED;
 use crate::engine::{KEYWORD_FN_PTR_CALL, KEYWORD_FN_PTR_CURRY};
 #[cfg(not(feature = "unchecked"))]
 #[cfg(not(all(feature = "no_index", feature = "no_object")))]
-use crate::eval::calc_nested_data_sizes;
+use crate::eval::{calc_data_sizes, calc_nested_data_sizes};
 use crate::eval::{Caches, GlobalRuntimeState};
 use crate::func::{get_builtin_binary_op_fn, get_builtin_op_assignment_fn};
 use crate::packages::string_basic::print_with_func_raw;
@@ -3554,7 +3554,12 @@ impl<'e> Vm<'e> {
                 .last()
                 .ok_or_else(|| malformed("size check with no element".to_string()))?;
 
-            let delta = calc_nested_data_sizes(value, true);
+            // Index 0 of a map is the template itself, not a nested value.
+            let delta = if map && index == 0 {
+                calc_data_sizes(value, true)
+            } else {
+                calc_nested_data_sizes(value, true)
+            };
 
             let total = self
                 .sizes
