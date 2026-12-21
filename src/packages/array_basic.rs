@@ -84,6 +84,7 @@ pub mod array_functions {
     ///
     /// print(x.get(99));       // prints empty (for '()')
     /// ```
+    #[rhai_fn(pure)]
     pub fn get(array: &mut Array, index: INT) -> Dynamic {
         let Some(index) = calc_index(array.len(), index, true) else {
             return Dynamic::UNIT;
@@ -518,7 +519,7 @@ pub mod array_functions {
     ///
     /// print(x);                   // prints "[1, 2, 3, 4, 5]"
     /// ```
-    #[rhai_fn(name = "extract")]
+    #[rhai_fn(name = "extract", pure)]
     pub fn extract_range(array: &mut Array, range: ExclusiveRange) -> Array {
         let start = INT::max(range.start, 0);
         let end = INT::max(range.end, start);
@@ -535,7 +536,7 @@ pub mod array_functions {
     ///
     /// print(x);                   // prints "[1, 2, 3, 4, 5]"
     /// ```
-    #[rhai_fn(name = "extract")]
+    #[rhai_fn(name = "extract", pure)]
     pub fn extract_inclusive_range(array: &mut Array, range: InclusiveRange) -> Array {
         let start = INT::max(*range.start(), 0);
         let end = INT::min(INT::max(*range.end(), start - 1), INT::MAX - 1);
@@ -560,6 +561,7 @@ pub mod array_functions {
     ///
     /// print(x);                   // prints "[1, 2, 3, 4, 5]"
     /// ```
+    #[rhai_fn(pure)]
     pub fn extract(array: &mut Array, start: INT, len: INT) -> Array {
         if array.is_empty() || len <= 0 {
             return Array::new();
@@ -591,7 +593,7 @@ pub mod array_functions {
     ///
     /// print(x);                   // prints "[1, 2, 3, 4, 5]"
     /// ```
-    #[rhai_fn(name = "extract")]
+    #[rhai_fn(name = "extract", pure)]
     pub fn extract_tail(array: &mut Array, start: INT) -> Array {
         extract(array, start, INT::MAX)
     }
@@ -1846,7 +1848,7 @@ pub mod array_functions {
     ///
     /// print(y);       // prints "[10, 9, 8, 7, 6, 5, 4, 3, 2, 1]"
     /// ```
-    #[rhai_fn(name = "order", name = "order_by", return_raw)]
+    #[rhai_fn(name = "order", name = "order_by", return_raw, pure)]
     pub fn order_by(
         ctx: NativeCallContext,
         array: &mut Array,
@@ -1879,7 +1881,7 @@ pub mod array_functions {
     ///
     /// print(y);       // prints "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"
     /// ```
-    #[rhai_fn(name = "order", return_raw)]
+    #[rhai_fn(name = "order", return_raw, pure)]
     pub fn order_with_builtin(array: &mut Array) -> RhaiResultOf<Array> {
         let mut array = array.clone();
         sort_with_builtin(&mut array)?;
@@ -1908,7 +1910,7 @@ pub mod array_functions {
     ///
     /// print(y);       // prints "[10, 9, 8, 7, 6, 5, 4, 3, 2, 1]"
     /// ```
-    #[rhai_fn(name = "order_desc", return_raw)]
+    #[rhai_fn(name = "order_desc", return_raw, pure)]
     pub fn order_with_builtin_desc(array: &mut Array) -> RhaiResultOf<Array> {
         let mut array = array.clone();
         sort_with_builtin_desc(&mut array)?;
