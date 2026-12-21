@@ -43,7 +43,7 @@ Bug fixes
 * `splice` on a BLOB with an empty portion (e.g. `x.splice(2, 0, y)` or `x.splice(2..2, y)`) now inserts the other BLOB at the start position, as documented and as for arrays. Previously it was always appended to the end (thanks [`@1AbdullahButt`](https://github.com/1AbdullahButt) [`#1258`](https://github.com/rhaiscript/rhai/pull/1258)).
 * `range` with a step no longer drops its last value when stepping past it overflows the number type. Previously `range(9223372036854775805, 9223372036854775807, 100)` was empty and `range(9223372036854775800, 9223372036854775807, 3)` stopped at `9223372036854775803` (thanks [`@tonycoder-hub`](https://github.com/tonycoder-hub)).
 * The variables of a `for` loop (including the counter) and of a `catch` block are no longer replaced by same-named outer constants during optimization, so `const x = 10; for x in 0..3 { s += x }` adds 0, 1 and 2 instead of 10 three times (thanks [`@alex00010`](https://github.com/alex00010) [`#1251`](https://github.com/rhaiscript/rhai/pull/1251)).
-* `split` on a string at index 0 (e.g. `"hello".split(0)`) now cuts at the start and returns `["", "hello"]`, as for arrays and BLOBs and as `split(-5)` does. Previously it cut at the end and returned `["hello", ""]` (thanks [`@sohan-bhat`](https://github.com/sohan-bhat) [`#XXXX`](https://github.com/rhaiscript/rhai/pull/XXXX)).
+* `split` on a string at index 0 (e.g. `"hello".split(0)`) now cuts at the start and returns `["", "hello"]`, as for arrays and BLOBs and as `split(-5)` does. Previously it cut at the end and returned `["hello", ""]` (thanks [`@sohan-bhat`](https://github.com/sohan-bhat) [`#1262`](https://github.com/rhaiscript/rhai/pull/1262)).
 
 New features
 ------------
