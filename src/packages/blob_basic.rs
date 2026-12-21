@@ -631,7 +631,7 @@ pub mod blob_functions {
     ///
     /// print(b);                   // prints "[0102030405]"
     /// ```
-    #[rhai_fn(name = "extract")]
+    #[rhai_fn(name = "extract", pure)]
     pub fn extract_range(blob: &mut Blob, range: ExclusiveRange) -> Blob {
         let start = INT::max(range.start, 0);
         let end = INT::max(range.end, start);
@@ -650,7 +650,7 @@ pub mod blob_functions {
     ///
     /// print(b);                   // prints "[0102030405]"
     /// ```
-    #[rhai_fn(name = "extract")]
+    #[rhai_fn(name = "extract", pure)]
     pub fn extract_range_inclusive(blob: &mut Blob, range: InclusiveRange) -> Blob {
         let start = INT::max(*range.start(), 0);
         let end = INT::min(INT::max(*range.end(), start - 1), INT::MAX - 1);
@@ -677,6 +677,7 @@ pub mod blob_functions {
     ///
     /// print(b);                   // prints "[0102030405]"
     /// ```
+    #[rhai_fn(pure)]
     pub fn extract(blob: &mut Blob, start: INT, len: INT) -> Blob {
         if blob.is_empty() || len <= 0 {
             return Blob::new();
@@ -710,7 +711,7 @@ pub mod blob_functions {
     ///
     /// print(b);                   // prints "[0102030405]"
     /// ```
-    #[rhai_fn(name = "extract")]
+    #[rhai_fn(name = "extract", pure)]
     pub fn extract_tail(blob: &mut Blob, start: INT) -> Blob {
         extract(blob, start, INT::MAX)
     }

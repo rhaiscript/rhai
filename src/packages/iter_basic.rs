@@ -634,7 +634,7 @@ mod range_functions {
         range.is_empty()
     }
     /// Return `true` if the range contains a specified value.
-    #[rhai_fn(name = "contains")]
+    #[rhai_fn(name = "contains", pure)]
     pub fn contains_exclusive(range: &mut ExclusiveRange, value: INT) -> bool {
         range.contains(&value)
     }
@@ -667,7 +667,7 @@ mod range_functions {
         range.is_empty()
     }
     /// Return `true` if the range contains a specified value.
-    #[rhai_fn(name = "contains")]
+    #[rhai_fn(name = "contains", pure)]
     pub fn contains_inclusive(range: &mut InclusiveRange, value: INT) -> bool {
         range.contains(&value)
     }

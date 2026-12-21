@@ -76,6 +76,35 @@ fn test_constant_scope_index() {
 
 #[cfg(not(feature = "no_object"))]
 #[test]
+fn test_constant_pure_methods() {
+    let engine = Engine::new();
+
+    // Methods that do not change their object can be called on a constant
+    assert!(engine.eval::<bool>("const r = 1..3; r.contains(2)").unwrap());
+    assert!(engine.eval::<bool>("const r = 1..=3; r.contains(3)").unwrap());
+
+    #[cfg(not(feature = "no_index"))]
+    {
+        assert_eq!(engine.eval::<INT>("const a = [1, 2, 3]; a.get(1)").unwrap(), 2);
+        assert_eq!(engine.eval::<INT>("const a = [1, 2, 3]; a.extract(1).len()").unwrap(), 2);
+        assert_eq!(engine.eval::<INT>("const a = [1, 2, 3]; a.extract(0, 2).len()").unwrap(), 2);
+        assert_eq!(engine.eval::<INT>("const a = [1, 2, 3]; a.extract(1..3).len()").unwrap(), 2);
+        assert_eq!(engine.eval::<INT>("const a = [1, 2, 3]; a.extract(1..=2).len()").unwrap(), 2);
+        assert_eq!(engine.eval::<INT>("const a = [3, 1, 2]; a.order()[0]").unwrap(), 1);
+        assert_eq!(engine.eval::<INT>("const a = [3, 1, 2]; a.order_desc()[0]").unwrap(), 3);
+        #[cfg(not(feature = "no_function"))]
+        assert_eq!(engine.eval::<INT>("const a = [3, 1, 2]; a.order(|x, y| y - x)[0]").unwrap(), 3);
+        assert_eq!(engine.eval::<INT>("const a = [3, 1, 2]; a.order(); a[0]").unwrap(), 3);
+
+        assert_eq!(engine.eval::<INT>("const b = blob(3, 7); b.extract(1).len()").unwrap(), 2);
+        assert_eq!(engine.eval::<INT>("const b = blob(3, 7); b.extract(0, 2).len()").unwrap(), 2);
+        assert_eq!(engine.eval::<INT>("const b = blob(3, 7); b.extract(1..3).len()").unwrap(), 2);
+        assert_eq!(engine.eval::<INT>("const b = blob(3, 7); b.extract(1..=2).len()").unwrap(), 2);
+    }
+}
+
+#[cfg(not(feature = "no_object"))]
+#[test]
 fn test_constant_mut() {
     #[derive(Debug, Clone)]
     struct TestStruct(INT); // custom type
