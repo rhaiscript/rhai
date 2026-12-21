@@ -438,7 +438,10 @@ mod map_functions {
                         retained.insert(key, value);
                     }
                 }
-                Err(err) => error = Some(err),
+                Err(err) => {
+                    retained.insert(key, value);
+                    error = Some(err);
+                }
             }
         }
 
@@ -502,7 +505,10 @@ mod map_functions {
                         drained.insert(key, value);
                     }
                 }
-                Err(err) => error = Some(err),
+                Err(err) => {
+                    retained.insert(key, value);
+                    error = Some(err);
+                }
             }
         }
 
