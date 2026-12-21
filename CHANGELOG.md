@@ -20,6 +20,7 @@ Bug fixes
 * Rhai Grain no longer merges distinct constants of a custom type (such as two custom syntax states) in the constant pool because they print the same (thanks [`@luispedro`](https://github.com/luispedro) [`#1196`](https://github.com/rhaiscript/rhai/issues/1196)).
 * A function called inside a module now resolves correctly instead of incorrectly using a cached resolution (thanks [`@yuvalrakavy`](https://github.com/yuvalrakavy) [`#1211`](https://github.com/rhaiscript/rhai/pull/1211)).
 * Rhai and Rhai Grain now properly enforce object map size limits in all mutation scenarios ([`#1214`](https://github.com/rhaiscript/rhai/issues/1214)).
+* `drain` and `retain` on an object map now keep the entry whose filter function raises an error in the map, as for arrays. Previously that entry was removed from the map and not returned, so it was lost (thanks [`@sohan-bhat`](https://github.com/sohan-bhat) [`#1260`](https://github.com/rhaiscript/rhai/pull/1260)).
 * (Fuzzing) Fixed panic when assigning to a property of a constant object.
 * Function parameters are no longer incorrectly replaced by same-named constants from an external `Scope` during optimization ([`#1231`](https://github.com/rhaiscript/rhai/pull/1231)).
 * A constant closure, a closure inside a constant object map, or a constant native Rust function pointer in the `Scope` no longer fails with `Function not found` when the script is optimized (thanks [`@tomaionescu`](https://github.com/tomaionescu) [`#1235`](https://github.com/rhaiscript/rhai/pull/1235)).
@@ -43,7 +44,7 @@ Bug fixes
 * `splice` on a BLOB with an empty portion (e.g. `x.splice(2, 0, y)` or `x.splice(2..2, y)`) now inserts the other BLOB at the start position, as documented and as for arrays. Previously it was always appended to the end (thanks [`@1AbdullahButt`](https://github.com/1AbdullahButt) [`#1258`](https://github.com/rhaiscript/rhai/pull/1258)).
 * `range` with a step no longer drops its last value when stepping past it overflows the number type. Previously `range(9223372036854775805, 9223372036854775807, 100)` was empty and `range(9223372036854775800, 9223372036854775807, 3)` stopped at `9223372036854775803` (thanks [`@tonycoder-hub`](https://github.com/tonycoder-hub)).
 * The variables of a `for` loop (including the counter) and of a `catch` block are no longer replaced by same-named outer constants during optimization, so `const x = 10; for x in 0..3 { s += x }` adds 0, 1 and 2 instead of 10 three times (thanks [`@alex00010`](https://github.com/alex00010) [`#1251`](https://github.com/rhaiscript/rhai/pull/1251)).
-* `drain` and `retain` on an object map now keep the entry whose filter function raises an error in the map, as for arrays. Previously that entry was removed from the map and not returned, so it was lost (thanks [`@sohan-bhat`](https://github.com/sohan-bhat) [`#1260`](https://github.com/rhaiscript/rhai/pull/1260)).
+* The methods `get`, `extract`, `order`, `order_by` and `order_desc` for arrays, `extract` for BLOB's and `contains` for ranges are now marked pure, since they do not change their object, so they can be called on constants. Previously, e.g., `const a = [1, 2, 3]; a.get(1)` failed with `ErrorNonPureMethodCallOnConstant` (thanks [`@sohan-bhat`](https://github.com/sohan-bhat) [`#1261`](https://github.com/rhaiscript/rhai/pull/1261)).
 
 New features
 ------------
