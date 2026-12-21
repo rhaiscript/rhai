@@ -335,6 +335,20 @@ fn test_string_split() {
     assert_eq!(engine.eval::<INT>(r#"const x = "a,b,c"; x.split_rev(',', 2).len"#).unwrap(), 2);
 }
 
+#[cfg(not(feature = "no_object"))]
+#[cfg(not(feature = "no_index"))]
+#[test]
+fn test_string_split_at() {
+    let engine = Engine::new();
+
+    // Index 0 cuts at the start, so the whole string goes into the second part
+    assert_eq!(engine.eval::<String>(r#"let r = "hello".split(0); r[0] + "|" + r[1]"#).unwrap(), "|hello");
+    assert_eq!(engine.eval::<String>(r#"let r = "hello".split(2); r[0] + "|" + r[1]"#).unwrap(), "he|llo");
+    assert_eq!(engine.eval::<String>(r#"let r = "hello".split(-5); r[0] + "|" + r[1]"#).unwrap(), "|hello");
+    assert_eq!(engine.eval::<String>(r#"let r = "hello".split(-1); r[0] + "|" + r[1]"#).unwrap(), "hell|o");
+    assert_eq!(engine.eval::<String>(r#"let r = "hello".split(5); r[0] + "|" + r[1]"#).unwrap(), "hello|");
+}
+
 #[test]
 fn test_string_interpolated() {
     // Make sure strings interpolation works even under raw
