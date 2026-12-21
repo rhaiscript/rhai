@@ -410,6 +410,7 @@ fn test_map_json() {
 
 #[test]
 #[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_closure"))]
 fn test_map_drain_retain_error() {
     let engine = Engine::new();
 
