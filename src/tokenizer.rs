@@ -1042,12 +1042,20 @@ fn get_next_token_inner(
 
                 // Parse number
                 let token = if let Some(radix) = radix_base {
-                    let result = &result[2..];
+                    // Skip the `-` sign (if any) and the `0x`/`0o`/`0b` prefix
+                    let result = &result[if negated.is_some() { 3 } else { 2 }..];
 
                     // Deliberately allow signed integers to be created from unsigned parsing
                     #[allow(clippy::cast_possible_wrap)]
                     UNSIGNED_INT::from_str_radix(result, radix)
                         .map(|v| v as INT)
+                        .map(|v| {
+                            if negated.is_some() {
+                                v.wrapping_neg()
+                            } else {
+                                v
+                            }
+                        })
                         .map_or_else(
                             |_| Token::LexError(LERR::MalformedNumber(result.to_string()).into()),
                             Token::IntegerConstant,
