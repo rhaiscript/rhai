@@ -184,6 +184,18 @@ fn test_string_index() {
         "hedx❤z❤❤"
     );
 }
+#[cfg(not(feature = "no_index"))]
+#[test]
+fn test_string_index_negative_set() {
+    let engine = Engine::new();
+
+    // A negative index counts from the end, as when reading
+    assert_eq!(engine.eval::<String>(r#"let y = "hello"; y[-1] = 'x'; y"#).unwrap(), "hellx");
+    assert_eq!(engine.eval::<String>(r#"let y = "hello"; y[-2] = 'x'; y"#).unwrap(), "helxo");
+    assert_eq!(engine.eval::<String>(r#"let y = "hello"; y[-5] = 'x'; y"#).unwrap(), "xello");
+    assert_eq!(engine.eval::<String>(r#"let y = "\u2764\u2764 hi"; y[-4] = 'x'; y"#).unwrap(), "❤x hi");
+    assert!(matches!(*engine.eval::<String>(r#"let y = "hello"; y[-6] = 'x'; y"#).unwrap_err(), EvalAltResult::ErrorStringBounds(5, -6, ..)));
+}
 #[test]
 fn test_string_dynamic() {
     let engine = Engine::new();
