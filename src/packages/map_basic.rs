@@ -313,9 +313,9 @@ mod map_functions {
     ///
     /// print(y);       // prints #{"a":2, "b":4, "c":6, "d":8, "e":10}
     ///
-    /// let y = x.filter(|k, v| v + k.len());
+    /// let y = x.map(|k, v| v + k.len());
     ///
-    /// print(y);       // prints #{"a":2, "b":3, "c":5, "d":6, "e":7}
+    /// print(y);       // prints #{"a":2, "b":3, "c":4, "d":5, "e":6}
     /// ```
     #[rhai_fn(return_raw, pure)]
     pub fn map(ctx: NativeCallContext, map: &mut Map, mapper: FnPtr) -> RhaiResultOf<Map> {
@@ -329,7 +329,7 @@ mod map_functions {
             result.insert(
                 key.clone(),
                 mapper.call_raw_with_extra_args(
-                    "filter",
+                    "map",
                     &ctx,
                     Some(item),
                     [key.into()],
