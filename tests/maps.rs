@@ -410,6 +410,22 @@ fn test_map_json() {
 
 #[test]
 #[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_closure"))]
+fn test_map_drain_retain_error() {
+    let engine = Engine::new();
+
+    // The entry whose filter call fails stays in the object map
+    let fail = r#"let m = #{a: 1, b: 2, c: 3}; let f = |k, keep| if k == "b" { throw 42; } else { keep };"#;
+
+    assert_eq!(engine.eval::<INT>(&format!("{fail} try {{ m.drain(|k| f.call(k, false)); }} catch {{}} m.len()")).unwrap(), 3);
+    assert_eq!(engine.eval::<INT>(&format!("{fail} try {{ m.retain(|k| f.call(k, true)); }} catch {{}} m.len()")).unwrap(), 3);
+    assert_eq!(engine.eval::<INT>(&format!("{fail} try {{ m.drain(|k| f.call(k, true)); }} catch {{}} m.len()")).unwrap(), 2);
+    assert_eq!(engine.eval::<INT>(&format!("{fail} try {{ m.retain(|k| f.call(k, false)); }} catch {{}} m.len()")).unwrap(), 2);
+    assert!(engine.run(r#"let m = #{a: 1}; m.drain(|k| { throw 42; });"#).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "no_function"))]
 fn test_map_oop() {
     let engine = Engine::new();
 
