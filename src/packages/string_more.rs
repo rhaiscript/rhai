@@ -1492,7 +1492,7 @@ mod string_functions {
         /// ```
         #[rhai_fn(name = "split", pure)]
         pub fn split_at(ctx: NativeCallContext, string: &mut ImmutableString, index: INT) -> Array {
-            if index <= 0 {
+            if index < 0 {
                 let Ok(abs_index) = usize::try_from(index.unsigned_abs()) else {
                     return vec![
                         ctx.engine().const_empty_string().into(),
