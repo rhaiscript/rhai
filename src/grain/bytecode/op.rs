@@ -201,10 +201,12 @@ pub enum Op {
     ///
     /// # Error
     ///
-    /// Assigning it to anything that is not a [`Scope`][crate::Scope] entry
-    /// it can take a reference to — a value the resolver produced, a module's
-    /// constant, a `const` — throws
+    /// Assigning to a `const` or to a non-shared value produced by a resolver
+    /// or module throws
     /// [`ErrorAssignmentToConstant`][crate::EvalAltResult::ErrorAssignmentToConstant].
+    ///
+    /// A namespace-qualified name is resolved against modules; a shared module
+    /// value can be assigned through its shared cell.
     AssignNamed {
         /// The name of the variable
         name: u32,
