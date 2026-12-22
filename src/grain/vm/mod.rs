@@ -1760,7 +1760,20 @@ impl<'e> Vm<'e> {
             }
         }
 
-        self.call_indexer_set(target, index, &mut new_val, pos)
+        // The script asked for this write, so unlike a put-back it must not
+        // ignore a type that cannot be indexed.
+        self.engine
+            .call_indexer_set(
+                &mut self.global,
+                &mut self.caches,
+                target,
+                index,
+                &mut new_val,
+                true,
+                pos,
+            )
+            .map(|_| ())
+            .map_err(|err| err.fill_position(pos))
     }
 
     /// Put an element back into a container that had no reference to give.
