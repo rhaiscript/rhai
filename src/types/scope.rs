@@ -922,7 +922,7 @@ impl Scope<'_> {
     /// Shared values are not expanded.
     #[inline(always)]
     pub fn iter_raw(&self) -> impl Iterator<Item = (&str, bool, &Dynamic)> {
-        self.iter_rev_inner()
+        self.iter_inner()
             .map(|(name, constant, value)| (name.as_str(), constant, value))
     }
     /// Get an iterator to entries in the [`Scope`].
