@@ -68,3 +68,24 @@ fn test_bit_fields() {
         5
     );
 }
+
+#[cfg(not(feature = "no_index"))]
+#[test]
+fn test_bit_fields_range_msb() {
+    let engine = Engine::new();
+
+    #[cfg(not(feature = "only_i32"))]
+    let (hi_start, hi_end, msb) = (60, 64, 63);
+    #[cfg(feature = "only_i32")]
+    let (hi_start, hi_end, msb) = (28, 32, 31);
+
+    for (script, expected) in [
+        (format!("let x = -1; x[{hi_start}..{hi_end}]"), 15),
+        (format!("let x = -1; x[{hi_start}..={msb}]"), 15),
+        (format!("let x = -1; x[1..{hi_end}]"), INT::MAX),
+        (format!("let x = -1; x[0..{hi_end}]"), -1),
+        (format!("let x = 0; x[{hi_start}..{hi_end}] = 8; x[{hi_start}..{hi_end}]"), 8),
+    ] {
+        assert_eq!(engine.eval::<INT>(&script).unwrap(), expected, "{script}");
+    }
+}

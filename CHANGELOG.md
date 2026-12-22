@@ -49,6 +49,7 @@ Bug fixes
 * The variables of a `for` loop (including the counter) and of a `catch` block are no longer replaced by same-named outer constants during optimization, so `const x = 10; for x in 0..3 { s += x }` adds 0, 1 and 2 instead of 10 three times (thanks [`@alex00010`](https://github.com/alex00010) [`#1251`](https://github.com/rhaiscript/rhai/pull/1251)).
 * The methods `get`, `extract`, `order`, `order_by` and `order_desc` for arrays, `extract` for BLOB's and `contains` for ranges are now marked pure, since they do not change their object, so they can be called on constants. Previously, e.g., `const a = [1, 2, 3]; a.get(1)` failed with `ErrorNonPureMethodCallOnConstant` (thanks [`@sohan-bhat`](https://github.com/sohan-bhat) [`#1261`](https://github.com/rhaiscript/rhai/pull/1261)).
 * An error raised inside the mapper of `map` on an object map is now reported as `in call to function 'map'` instead of `'filter'` (thanks [`@basil-k-aji-dev`](https://github.com/basil-k-aji-dev) [`#1266`](https://github.com/rhaiscript/rhai/pull/1266)).
+* Reading an integer bit-field with a range that includes the highest bit no longer extends the sign, so `(-1)[60..64]` is `15`, the same as with `get_bits`, instead of `-1` (thanks [`@sevenv1`](https://github.com/sevenv1) [`#1268`](https://github.com/rhaiscript/rhai/pull/1268)).
 
 New features
 ------------
