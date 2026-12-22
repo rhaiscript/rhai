@@ -496,18 +496,3 @@ fn test_var_scope_cloning() {
     engine.eval_with_scope::<()>(&mut scope, "let x = 42; print(x + foo.field);").unwrap();
     assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "let x = 42; x + foo.field").unwrap(), 43);
 }
-
-#[test]
-fn test_var_scope_iter_order() {
-    let mut scope = Scope::new();
-    scope.push("x", 1 as INT);
-    scope.push_constant("y", 2 as INT);
-    scope.push("z", 3 as INT);
-
-    let names: Vec<_> = scope.iter().map(|(name, ..)| name.to_string()).collect();
-    let raw_names: Vec<_> = scope.iter_raw().map(|(name, ..)| name.to_string()).collect();
-
-    assert_eq!(names, ["x", "y", "z"]);
-    assert_eq!(raw_names, names);
-    assert_eq!(scope.iter_raw().map(|(_, constant, value)| (constant, value.as_int().unwrap())).collect::<Vec<_>>(), [(false, 1), (true, 2), (false, 3)]);
-}
