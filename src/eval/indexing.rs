@@ -271,7 +271,7 @@ impl Engine {
                                 s.chars().rev().nth(offset - 1).ok_or_else(|| {
                                     ERR::ErrorStringBounds(s.chars().count(), index, idx_pos)
                                 })?,
-                                offset,
+                                s.chars().count() - offset,
                             )
                         };
 
