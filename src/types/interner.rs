@@ -10,6 +10,7 @@ use std::collections::hash_map::Entry;
 #[cfg(feature = "no_std")]
 use std::prelude::v1::*;
 use std::{
+    cmp::Reverse,
     fmt,
     hash::{Hash, Hasher},
     ops::AddAssign,
@@ -113,7 +114,7 @@ impl StringsInterner {
         result
     }
 
-    /// If the interner is over capacity, remove the longest entry that has the lowest count
+    /// If the interner is over capacity, remove the longest entries that have the lowest count
     #[inline]
     fn throttle_cache(&mut self, skip_hash: Option<u64>) {
         if self.max() == 0 {
@@ -127,23 +128,28 @@ impl StringsInterner {
         // Leave some buffer to grow when shrinking the cache.
         // We leave at least two entries, one for the empty string, and one for the string
         // that has just been inserted.
-        while self.cache.len() > self.max() - 3 {
-            let mut max_len = 0;
-            let mut min_count = usize::MAX;
-            let mut index = 0;
+        let num_remove = self.cache.len() - (self.max() - 3);
 
-            for (&k, v) in &self.cache {
-                if skip_hash != Some(k)
-                    && (v.strong_count() < min_count
-                        || (v.strong_count() == min_count && v.len() > max_len))
-                {
-                    max_len = v.len();
-                    min_count = v.strong_count();
-                    index = k;
-                }
+        // Find all the entries to remove in one pass, in order of removal.
+        let mut remove = crate::StaticVec::<((usize, Reverse<usize>), u64)>::new_const();
+
+        for (&k, v) in &self.cache {
+            let rank = (v.strong_count(), Reverse(v.len()));
+
+            if skip_hash == Some(k)
+                || (remove.len() == num_remove && remove[num_remove - 1].0 <= rank)
+            {
+                continue;
             }
 
-            self.cache.remove(&index);
+            // Goes after the entries of the same rank, which were found first.
+            let index = remove.partition_point(|&(r, _)| r <= rank);
+            remove.truncate(num_remove - 1);
+            remove.insert(index, (rank, k));
+        }
+
+        for (_, hash) in remove {
+            self.cache.remove(&hash);
         }
     }
 

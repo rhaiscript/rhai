@@ -522,3 +522,27 @@ fn test_immutable_string() {
     let _ssx: Box<str> = x.clone().into();
     let _ssx: Box<str> = (&x).into();
 }
+
+#[cfg(feature = "internals")]
+#[test]
+fn test_string_interner_eviction() {
+    let mut interner = rhai::StringsInterner::new(8);
+    let mut in_use = Vec::new();
+
+    // A string is only interned the second time it is seen.
+    for len in 1..=9 {
+        let text = "x".repeat(len);
+        let _ = interner.get(text.as_str());
+        let s = interner.get(text.as_str());
+
+        if len == 6 {
+            in_use.push(s);
+        }
+    }
+
+    // The ninth string removes the longest ones that are not in use, except itself.
+    let mut lengths: Vec<_> = (1..=9).filter(|&len| format!("{interner:?}").contains(&format!("\"{}\"", "x".repeat(len)))).collect();
+    lengths.sort();
+
+    assert_eq!(lengths, [1, 2, 3, 6, 9]);
+}
