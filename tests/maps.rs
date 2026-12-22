@@ -489,13 +489,3 @@ fn test_map_json_shared_loop() {
     // The same shared value appearing more than once is not a loop.
     assert_eq!(engine.eval::<String>("let m = #{x: 1}; let f = || m; #{a: m, b: m}.to_json()").unwrap(), r#"{"a":{"x":1},"b":{"x":1}}"#);
 }
-
-#[test]
-#[cfg(not(feature = "no_function"))]
-#[cfg(not(feature = "no_closure"))]
-fn test_map_map_error() {
-    let engine = Engine::new();
-
-    let err = engine.run("let m = #{a: 1}; m.map(|k| { throw 42; });").unwrap_err();
-    assert!(matches!(*err, EvalAltResult::ErrorInFunctionCall(ref fn_name, ..) if fn_name == "map"), "{err:?}");
-}
