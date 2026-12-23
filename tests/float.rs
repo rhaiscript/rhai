@@ -1,5 +1,5 @@
 #![cfg(not(feature = "no_float"))]
-use rhai::{Engine, FLOAT};
+use rhai::{Dynamic, Engine, Scope, FLOAT, INT};
 
 const EPSILON: FLOAT = 0.000_000_000_1;
 
@@ -40,6 +40,52 @@ fn test_float_epsilon() {
     assert!(engine.eval::<bool>("0 < 1e-15").unwrap());
     assert!(engine.eval::<bool>("0.00000000000000000001 < 0.00000000000000000001000000000000001").unwrap());
     assert!(!engine.eval::<bool>("0.00000000000000000001 < 0.000000000000000000010000000000000001").unwrap());
+
+    // Neither number is zero, but their product underflows to zero
+    assert!(engine.eval::<bool>("1e-200 != 2e-200").unwrap());
+    assert!(engine.eval::<bool>("1e-200 < 1e-190").unwrap());
+}
+
+/// Check all comparison operators on `x` and `y`, which have the values `a` and `b`.
+fn check_comparisons(engine: &Engine, x: Dynamic, y: Dynamic, a: f64, b: f64) {
+    let mut scope = Scope::new();
+    scope.push_dynamic("x", x).push_dynamic("y", y);
+
+    for (op, expected) in [("==", a == b), ("!=", a != b), (">", a > b), (">=", a >= b), ("<", a < b), ("<=", a <= b)] {
+        assert_eq!(engine.eval_with_scope::<bool>(&mut scope, &format!("x {op} y")).unwrap(), expected, "{a} {op} {b}");
+    }
+}
+
+#[test]
+fn test_float_non_finite() {
+    let engine = Engine::new();
+
+    assert!(engine.eval::<bool>("let i = 1.0/0.0; i == i && i > 1.0 && 1 < i && -i < 0.0").unwrap());
+
+    #[cfg(not(feature = "no_index"))]
+    assert_eq!(engine.eval::<FLOAT>("let m = 1.0/0.0; for x in [3.0, 1.0, 2.0] { if x < m { m = x } } m").unwrap(), 1.0);
+
+    #[cfg(not(feature = "no_index"))]
+    assert_eq!(engine.eval::<INT>("let i = 1.0/0.0; index_of([1.0, i], i)").unwrap(), 1);
+
+    // The floating-point type that is not `FLOAT`
+    #[cfg(not(feature = "f32_float"))]
+    type OtherFloat = f32;
+    #[cfg(feature = "f32_float")]
+    type OtherFloat = f64;
+
+    for x in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        for y in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 0.0, 1.0] {
+            check_comparisons(&engine, (x as FLOAT).into(), (y as FLOAT).into(), x, y);
+            check_comparisons(&engine, (y as FLOAT).into(), (x as FLOAT).into(), y, x);
+        }
+        for y in [-1.0, 0.0, 1.0] {
+            check_comparisons(&engine, (x as FLOAT).into(), (y as INT).into(), x, y);
+            check_comparisons(&engine, (y as INT).into(), (x as FLOAT).into(), y, x);
+            check_comparisons(&engine, Dynamic::from(x as OtherFloat), (y as INT).into(), x, y);
+            check_comparisons(&engine, (y as INT).into(), Dynamic::from(x as OtherFloat), y, x);
+        }
+    }
 }
 
 #[test]
