@@ -1395,8 +1395,8 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
                     *expr = Expr::from_dynamic(Dynamic::FALSE, *pos);
                     return;
                 }
-                // Overloaded operators can override built-in.
-                _ if x.args.len() == 2 && x.is_operator_call() && (state.engine.fast_operators() || !state.engine.has_native_fn_override(x.hashes.native(), &arg_types)) => {
+                // Overloaded operators can override built-in. Those of custom types are resolved at runtime.
+                _ if x.args.len() == 2 && x.is_operator_call() && !arg_values.iter().any(Dynamic::is_variant) && (state.engine.fast_operators() || !state.engine.has_native_fn_override(x.hashes.native(), &arg_types)) => {
                     if let Some((f, ctx)) = get_builtin_binary_op_fn(x.op_token.as_ref().unwrap(), &arg_values[0], &arg_values[1]) {
                         let context = ctx.then(|| (state.engine, x.name.as_str(), None, &state.global, *pos).into());
                         let (first, second) = arg_values.split_first_mut().unwrap();

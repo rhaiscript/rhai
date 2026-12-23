@@ -676,7 +676,7 @@ pub fn get_builtin_binary_op_fn(op: &Token, x: &Dynamic, y: &Dynamic) -> Option<
     {
         return match op {
             NotEqualsTo => Some((const_true_fn, false)),
-            Equals => Some((const_false_fn, false)),
+            EqualsTo => Some((const_false_fn, false)),
             _ => None,
         };
     }
