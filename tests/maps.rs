@@ -489,3 +489,20 @@ fn test_map_json_shared_loop() {
     // The same shared value appearing more than once is not a loop.
     assert_eq!(engine.eval::<String>("let m = #{x: 1}; let f = || m; #{a: m, b: m}.to_json()").unwrap(), r#"{"a":{"x":1},"b":{"x":1}}"#);
 }
+
+#[test]
+fn test_map_to_json_strings() {
+    let engine = Engine::new();
+
+    // Text that Rust's debug format writes with escapes that are not valid in JSON
+    for text in ["\u{2764}\u{fe0f}", "\u{e17}\u{e35}\u{e48}", "10\u{a0}000", "\u{1}\u{1f}\u{7f}", "\"\\\n\r\t'/"] {
+        let mut map = Map::new();
+        map.insert(text.into(), text.into());
+
+        let json = rhai::format_map_as_json(&map);
+        assert!(!json.contains("\\u{"), "{json}");
+        assert_eq!(engine.parse_json(&json, true).unwrap()[text].clone().into_string().unwrap(), text);
+    }
+
+    assert_eq!(engine.eval::<String>(r#"#{"\u2764\ufe0f": "\x01 \"\\\n\r\t'/"}.to_json()"#).unwrap(), "{\"\u{2764}\u{fe0f}\":\"\\u0001 \\\"\\\\\\n\\r\\t'/\"}");
+}

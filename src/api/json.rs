@@ -173,13 +173,34 @@ fn format_map_into_json(
             *result += ",";
         }
 
-        write!(result, "{key:?}").unwrap();
+        format_str_as_json(result, key);
         *result += ":";
 
         format_dynamic_as_json(result, value, shared);
     }
 
     *result += "}";
+}
+
+/// Format a string as JSON.
+///
+/// Rust's debug format has escapes that are not valid in JSON (e.g. `\u{200d}`).
+fn format_str_as_json(result: &mut String, text: &str) {
+    result.push('"');
+
+    for ch in text.chars() {
+        match ch {
+            '"' => *result += "\\\"",
+            '\\' => *result += "\\\\",
+            '\n' => *result += "\\n",
+            '\r' => *result += "\\r",
+            '\t' => *result += "\\t",
+            '\0'..='\x1f' => write!(result, "\\u{:04x}", ch as u32).unwrap(),
+            _ => result.push(ch),
+        }
+    }
+
+    result.push('"');
 }
 
 /// Format a [`Dynamic`] value as JSON.
@@ -190,16 +211,17 @@ fn format_dynamic_as_json(
 ) {
     match value.0 {
         Union::Unit(..) => *result += "null",
+        Union::Str(ref s, _, _) => format_str_as_json(result, s),
         Union::FnPtr(ref f, _, _) if f.is_curried() => {
             *result += "[";
-            write!(result, "{:?}", f.fn_name()).unwrap();
+            format_str_as_json(result, f.fn_name());
             f.iter_curry().for_each(|value| {
                 *result += ",";
                 format_dynamic_as_json(result, value, shared);
             });
             *result += "]";
         }
-        Union::FnPtr(ref f, _, _) => write!(result, "{:?}", f.fn_name()).unwrap(),
+        Union::FnPtr(ref f, _, _) => format_str_as_json(result, f.fn_name()),
         Union::Map(ref m, ..) => format_map_into_json(result, m, shared),
         #[cfg(not(feature = "no_index"))]
         Union::Array(ref a, _, _) => {
