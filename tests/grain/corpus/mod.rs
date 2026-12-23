@@ -257,8 +257,11 @@ fn applies_to_this_build(name: &str) -> bool {
             | "error_array_bounds"
             | "error_const_root_method_step"
             | "error_host_index_bounds"
+            | "error_index_assign_into_an_unindexable"
+            | "error_index_assign_through_an_absent_key"
             | "error_index_into_an_unindexable_step"
             | "error_index_into_an_unindexable_step_deep"
+            | "error_index_op_assign_into_an_unindexable"
             | "error_no_function_for_the_receiver"
             | "error_property_on_a_temporary"
             | "error_temp_root_index_runs_first"
@@ -345,6 +348,7 @@ fn applies_to_this_build(name: &str) -> bool {
                 | "empty_map_nested_in_a_computed_map"
                 | "error_const_root_method_step"
                 | "error_fn_ptr_unknown_name"
+                | "error_index_assign_through_an_absent_key"
                 | "error_index_into_an_unindexable_step_deep"
                 | "error_map_write_through_an_absent_key"
                 | "error_method_on_a_variable"
@@ -733,6 +737,11 @@ pub const CASES: &[Case] = &[
     // yields a bool, and Rhai names the *second* `[`.
     case("error_index_into_an_unindexable_step", "let n = 0; n[0][5]"),
     case("error_index_into_an_unindexable_step_deep", "let m = #{ a: 1 }; m.a[0][5]"),
+    // The same for a write: with no indexer to take the value, it is an error
+    // and not a write that goes nowhere.
+    case("error_index_assign_into_an_unindexable", "let u = (); u[0] = 1; u"),
+    case("error_index_op_assign_into_an_unindexable", "let b = true; b[0] += 1; b"),
+    case("error_index_assign_through_an_absent_key", "let m = #{}; m.a[0] = 1; m"),
     // --- what an escaping error leaves in the scope -------------------------
     // Rhai rewinds a block whether it is left normally or by a throw, and
     // rewinds nothing at the top level. The comparison that matters in all of

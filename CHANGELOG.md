@@ -22,6 +22,7 @@ Bug fixes
 * Rhai Grain no longer merges distinct constants of a custom type (such as two custom syntax states) in the constant pool because they print the same (thanks [`@luispedro`](https://github.com/luispedro) [`#1196`](https://github.com/rhaiscript/rhai/issues/1196)).
 * A function called inside a module now resolves correctly instead of incorrectly using a cached resolution (thanks [`@yuvalrakavy`](https://github.com/yuvalrakavy) [`#1211`](https://github.com/rhaiscript/rhai/pull/1211)).
 * Rhai and Rhai Grain now properly enforce object map size limits in all mutation scenarios ([`#1214`](https://github.com/rhaiscript/rhai/issues/1214)).
+* Rhai Grain now returns an indexing error when assigning through an index to a value that cannot be indexed (e.g. `let m = #{}; m.a[0] = 1;`), as without Grain. Previously the assignment was silently ignored (thanks [`@imeerkhurram`](https://github.com/imeerkhurram) [`#1270`](https://github.com/rhaiscript/rhai/pull/1270)).
 * `drain` and `retain` on an object map now keep the entry whose filter function raises an error in the map, as for arrays. Previously that entry was removed from the map and not returned, so it was lost (thanks [`@sohan-bhat`](https://github.com/sohan-bhat) [`#1260`](https://github.com/rhaiscript/rhai/pull/1260)).
 * (Fuzzing) Fixed panic when assigning to a property of a constant object.
 * Function parameters are no longer incorrectly replaced by same-named constants from an external `Scope` during optimization ([`#1231`](https://github.com/rhaiscript/rhai/pull/1231)).
