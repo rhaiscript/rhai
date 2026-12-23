@@ -1,4 +1,5 @@
-use rhai::{Engine, EvalAltResult, Scope, INT};
+use rhai::{Dynamic, Engine, EvalAltResult, Scope, INT};
+use std::ops::{Range, RangeInclusive};
 
 #[test]
 fn test_ops() {
@@ -41,6 +42,38 @@ fn test_ops_strings() {
     assert!(engine.eval::<bool>(r#""" < 'c'"#).unwrap());
     assert!(engine.eval::<bool>(r#"'x' > "hello""#).unwrap());
     assert!(engine.eval::<bool>(r#""hello" > "foo""#).unwrap());
+}
+
+#[test]
+fn test_ops_ranges() {
+    let engine = Engine::new();
+
+    // An exclusive range never equals an inclusive one
+    assert!(!engine.eval::<bool>("(0..3) == (0..=3)").unwrap());
+    assert!(!engine.eval::<bool>("(0..=3) == (0..3)").unwrap());
+    assert!(!engine.eval::<bool>("let a = 0..4; let b = 0..=3; a == b").unwrap());
+    assert!(engine.eval::<bool>("(0..3) != (0..=3)").unwrap());
+    assert!(engine.eval::<bool>("let a = 0..=3; let b = 0..4; a != b").unwrap());
+
+    assert!(engine.eval::<bool>("(0..3) == (0..3)").unwrap());
+    assert!(engine.eval::<bool>("(0..=3) == (0..=3)").unwrap());
+}
+
+#[test]
+fn test_ops_ranges_override() {
+    let mut engine = Engine::new();
+
+    engine.register_fn("==", |a: Range<INT>, b: RangeInclusive<INT>| a.start == *b.start() && a.end == *b.end() + 1);
+    engine.register_fn("==", |a: Range<INT>, n: INT| a.end - a.start == n);
+    engine.register_fn("!=", |a: Range<INT>, _: Dynamic| a.is_empty());
+
+    // Constant ranges use the registered operator, the same as variables
+    assert!(engine.eval::<bool>("(0..4) == (0..=3)").unwrap());
+    assert!(engine.eval::<bool>("let a = 0..4; let b = 0..=3; a == b").unwrap());
+    assert!(engine.eval::<bool>("(0..3) == 3").unwrap());
+    assert!(engine.eval::<bool>("let a = 0..3; a == 3").unwrap());
+    assert!(!engine.eval::<bool>("(0..3) != 'x'").unwrap());
+    assert!(!engine.eval::<bool>("let a = 0..3; a != 'x'").unwrap());
 }
 
 #[test]
