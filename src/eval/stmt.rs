@@ -510,6 +510,7 @@ impl Engine {
                     .or_else(|| def_case.as_ref().map(|&index| &expressions[index].rhs))
                     .map_or(Ok(Dynamic::UNIT), |expr| {
                         self.eval_expr(global, caches, scope, this_ptr, expr)
+                            .map(Dynamic::flatten)
                     })
             }
 
@@ -724,7 +725,9 @@ impl Engine {
                 let is_break = options.contains(ASTFlags::BREAK);
 
                 let value = match expr {
-                    Some(ref expr) => self.eval_expr(global, caches, scope, this_ptr, expr)?,
+                    Some(ref expr) => self
+                        .eval_expr(global, caches, scope, this_ptr, expr)?
+                        .flatten(),
                     None => Dynamic::UNIT,
                 };
 

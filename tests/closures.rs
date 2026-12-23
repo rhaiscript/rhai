@@ -415,6 +415,39 @@ fn test_closures_shared_obj() {
 
 #[test]
 #[cfg(not(feature = "no_closure"))]
+#[cfg(not(feature = "no_index"))]
+#[cfg(not(feature = "no_object"))]
+fn test_closures_switch_break_value_not_shared() {
+    // The returned value must be a copy, not a link to the captured variable
+    let scripts = [
+        "let d = 2; let a = [1, 2].map(|x| { switch x { 1 => 0, _ => d } }); d = 5; a[1]",
+        "let d = 2; let a = [1, 2].map(|x| { switch x { 1 => 0, _ => d } }); a[1] = 7; d",
+        "let d = 2; let a = [1, 2].map(|x| { switch x { 1 => 0, 2..5 => d } }); d = 5; a[1]",
+        "let d = 2; let a = [1, 2].map(|x| { switch x { 1 => 0, 2 => d } }); d = 5; a[1]",
+        "let d = 2; let a = [1, 2].map(|x| { loop { break d; } }); d = 5; a[1]",
+        "let d = 2; let a = [1, 2].map(|x| { for i in 0..3 { break d; } }); a[1] = 7; d",
+    ];
+
+    let engine = Engine::new();
+
+    for script in scripts {
+        assert_eq!(engine.eval::<INT>(script).unwrap(), 2, "{script}");
+    }
+
+    // Checking data sizes panics if there is a shared value inside an array
+    #[cfg(not(feature = "unchecked"))]
+    {
+        let mut engine = Engine::new();
+        engine.set_max_array_size(10);
+
+        for script in scripts {
+            assert_eq!(engine.eval::<INT>(script).unwrap(), 2, "{script}");
+        }
+    }
+}
+
+#[test]
+#[cfg(not(feature = "no_closure"))]
 fn test_closures_external() {
     let engine = Engine::new();
 
