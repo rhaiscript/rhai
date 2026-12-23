@@ -80,6 +80,22 @@ fn is_numeric(typ: TypeId) -> bool {
     false
 }
 
+/// Difference between two floating-point numbers, relative to the larger magnitude if both are
+/// non-zero and finite.
+#[cfg(not(feature = "no_float"))]
+#[cfg(not(feature = "unchecked"))]
+#[inline]
+pub(crate) fn relative_diff<T: num_traits::float::FloatCore>(x: T, y: T) -> T {
+    // Both ∞ - ∞ and ∞ / ∞ are NaN, which fails every comparison
+    if x == y {
+        T::zero()
+    } else if x.is_zero() || y.is_zero() || x.is_infinite() || y.is_infinite() {
+        x - y
+    } else {
+        (x - y) / x.abs().max(y.abs())
+    }
+}
+
 /// Build in common binary operator implementations to avoid the cost of calling a registered function.
 ///
 /// The return function will be registered as a _method_, so the first parameter cannot be consumed.
@@ -164,9 +180,7 @@ pub fn get_builtin_binary_op_fn(op: &Token, x: &Dynamic, y: &Dynamic) -> Option<
                 EqualsTo            => Some((|_, args| {
                     let x = args[0].$xx().unwrap() as FLOAT;
                     let y = args[1].$yy().unwrap() as FLOAT;
-                    let max = if x * y == 0.0 { 1.0 } else { x.abs().max(y.abs()) };
-                    if max == 0.0 { return Ok(Dynamic::TRUE); }
-                    Ok(((x - y).abs()/max <= FLOAT::EPSILON).into())
+                    Ok((relative_diff(x, y).abs() <= FLOAT::EPSILON).into())
                 }, false)),
 
                 #[cfg(feature = "unchecked")]
@@ -175,9 +189,9 @@ pub fn get_builtin_binary_op_fn(op: &Token, x: &Dynamic, y: &Dynamic) -> Option<
                 NotEqualsTo         => Some((|_, args| {
                     let x = args[0].$xx().unwrap() as FLOAT;
                     let y = args[1].$yy().unwrap() as FLOAT;
-                    let max = if x * y == 0.0 { 1.0 } else { x.abs().max(y.abs()) };
-                    if max == 0.0 { return Ok(Dynamic::FALSE); }
-                    Ok(((x - y).abs()/max > FLOAT::EPSILON).into())
+                    // Not simply `>`, because NaN is not equal to anything
+                    let equal = relative_diff(x, y).abs() <= FLOAT::EPSILON;
+                    Ok((!equal).into())
                 }, false)),
 
                 #[cfg(feature = "unchecked")]
@@ -186,9 +200,7 @@ pub fn get_builtin_binary_op_fn(op: &Token, x: &Dynamic, y: &Dynamic) -> Option<
                 GreaterThan         => Some((|_, args| {
                     let x = args[0].$xx().unwrap() as FLOAT;
                     let y = args[1].$yy().unwrap() as FLOAT;
-                    let max = if x * y == 0.0 { 1.0 } else { x.abs().max(y.abs()) };
-                    if max == 0.0 { return Ok(Dynamic::FALSE); }
-                    Ok(((x - y)/max > FLOAT::EPSILON).into())
+                    Ok((relative_diff(x, y) > FLOAT::EPSILON).into())
                 }, false)),
 
                 #[cfg(feature = "unchecked")]
@@ -197,9 +209,7 @@ pub fn get_builtin_binary_op_fn(op: &Token, x: &Dynamic, y: &Dynamic) -> Option<
                 GreaterThanEqualsTo => Some((|_, args| {
                     let x = args[0].$xx().unwrap() as FLOAT;
                     let y = args[1].$yy().unwrap() as FLOAT;
-                    let max = if x * y == 0.0 { 1.0 } else { x.abs().max(y.abs()) };
-                    if max == 0.0 { return Ok(Dynamic::TRUE); }
-                    Ok(((x - y)/max > -FLOAT::EPSILON).into())
+                    Ok((relative_diff(x, y) > -FLOAT::EPSILON).into())
                 }, false)),
 
                 #[cfg(feature = "unchecked")]
@@ -208,9 +218,7 @@ pub fn get_builtin_binary_op_fn(op: &Token, x: &Dynamic, y: &Dynamic) -> Option<
                 LessThan            => Some((|_, args| {
                     let x = args[0].$xx().unwrap() as FLOAT;
                     let y = args[1].$yy().unwrap() as FLOAT;
-                    let max = if x * y == 0.0 { 1.0 } else { x.abs().max(y.abs()) };
-                    if max == 0.0 { return Ok(Dynamic::FALSE); }
-                    Ok(((y - x)/max > FLOAT::EPSILON).into())
+                    Ok((relative_diff(y, x) > FLOAT::EPSILON).into())
                 }, false)),
 
                 #[cfg(feature = "unchecked")]
@@ -219,9 +227,7 @@ pub fn get_builtin_binary_op_fn(op: &Token, x: &Dynamic, y: &Dynamic) -> Option<
                 LessThanEqualsTo    => Some((|_, args| {
                     let x = args[0].$xx().unwrap() as FLOAT;
                     let y = args[1].$yy().unwrap() as FLOAT;
-                    let max = if x * y == 0.0 { 1.0 } else { x.abs().max(y.abs()) };
-                    if max == 0.0 { return Ok(Dynamic::TRUE); }
-                    Ok(((y - x)/max > -FLOAT::EPSILON).into())
+                    Ok((relative_diff(y, x) > -FLOAT::EPSILON).into())
                 }, false)),
 
                 _                   => None,
