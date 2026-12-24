@@ -448,6 +448,45 @@ fn test_closures_switch_break_value_not_shared() {
 
 #[test]
 #[cfg(not(feature = "no_closure"))]
+fn test_closures_shared_type_name_in_errors() {
+    let engine = Engine::new();
+    let int_type = std::any::type_name::<INT>();
+
+    let mismatch = |script: &str| match *engine.run(script).unwrap_err() {
+        EvalAltResult::ErrorMismatchDataType(_, actual, _) => actual,
+        err => panic!("{script}: {err}"),
+    };
+
+    // `x` is turned into a shared value by the closure
+    for script in [
+        "let x = 1; let f = || x; if x { 2 }",
+        "let x = 1; let f = || x; while x { 2 }",
+        "let x = 1; let f = || x; let y = true; y && x",
+        "let x = 1; let f = || x; eval(x)",
+        "let x = 1; let f = || x; Fn(x)",
+    ] {
+        assert_eq!(mismatch(script), int_type, "{script}");
+    }
+
+    // Conversions called from Rust
+    let value = Dynamic::from("hello").into_shared();
+    assert_eq!(value.as_unit(), Err("string"));
+    assert_eq!(value.as_bool(), Err("string"));
+    assert_eq!(value.as_char(), Err("string"));
+    assert_eq!(value.as_int(), Err("string"));
+    #[cfg(not(feature = "no_float"))]
+    assert_eq!(value.as_float(), Err("string"));
+    #[cfg(not(feature = "no_index"))]
+    {
+        assert_eq!(value.clone().into_array().unwrap_err(), "string");
+        assert_eq!(value.clone().into_typed_array::<INT>().unwrap_err(), "string");
+        assert_eq!(value.into_blob().unwrap_err(), "string");
+    }
+    assert_eq!(Dynamic::TRUE.into_shared().into_string().unwrap_err(), "bool");
+}
+
+#[test]
+#[cfg(not(feature = "no_closure"))]
 fn test_closures_external() {
     let engine = Engine::new();
 
