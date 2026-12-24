@@ -1235,7 +1235,8 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
                     Expr::BoolConstant(true, ..) => { state.set_dirty(); x.remove(n); }
                     // false && rhs -> false
                     Expr::BoolConstant(false, pos) => {
-                        if x.iter().take(n).all(Expr::is_pure) {
+                        // Operands before it must still be checked to be `bool`.
+                        if n == 0 {
                             is_false = Some(pos);
                             state.set_dirty();
                         }
@@ -1255,7 +1256,8 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             } else if x.is_empty() {
                 state.set_dirty();
                 *expr = Expr::BoolConstant(true, start_pos);
-            } else if x.len() == 1 {
+            } else if x.len() == 1 && matches!(x[0], Expr::BoolConstant(..) | Expr::And(..) | Expr::Or(..)) {
+                // Other operands stay wrapped, as their value must still be checked to be `bool`.
                 state.set_dirty();
                 *expr = x[0].take();
             }
@@ -1271,7 +1273,8 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
                     Expr::BoolConstant(false, ..) => { state.set_dirty(); x.remove(n); }
                     // true || rhs -> true
                     Expr::BoolConstant(true, pos) => {
-                        if x.iter().take(n).all(Expr::is_pure) {
+                        // Operands before it must still be checked to be `bool`.
+                        if n == 0 {
                             is_true = Some(pos);
                             state.set_dirty();
                         }
@@ -1291,7 +1294,8 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             } else if x.is_empty() {
                 state.set_dirty();
                 *expr = Expr::BoolConstant(false, start_pos);
-            } else if x.len() == 1 {
+            } else if x.len() == 1 && matches!(x[0], Expr::BoolConstant(..) | Expr::And(..) | Expr::Or(..)) {
+                // Other operands stay wrapped, as their value must still be checked to be `bool`.
                 state.set_dirty();
                 *expr = x[0].take();
             }

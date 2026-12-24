@@ -67,6 +67,7 @@ Bug fixes
 * Comparing nested arrays with `==` or `!=` now raises a `Function not found` error when they hold values of the same type with no `==`, as for arrays that are not nested. Previously, with such a value `x`, `[[x]] == [[x]]` was always `false` (thanks [`@thekuddlekoala`](https://github.com/thekuddlekoala) [`#1278`](https://github.com/rhaiscript/rhai/pull/1278)).
 * `from_dynamic` now accepts a floating-point number for both `f32` and `f64`, whichever of the two the `Dynamic` holds, and a decimal number (previously only under `no_float`). Previously, reading a number from a script or from `to_dynamic` into an `f32` field failed with `Output type incorrect: f64 (expecting f32)`. An `i128` value can now also be read as an `i128` (thanks [`@alex00010`](https://github.com/alex00010) [`#1289`](https://github.com/rhaiscript/rhai/pull/1289)).
 * The optimizer no longer reads a property from a constant of the script when the object map comes from a module, so with `const K = #{x: 1};`, `m::K.x` and `m::K["x"]` give the value in module `m` instead of `1` (thanks [`@alex00010`](https://github.com/alex00010) [`#1290`](https://github.com/rhaiscript/rhai/pull/1290)).
+* The optimizer no longer removes the type check on the other operand of `&&` and `||` when one side is a constant, so with `let x = 5`, `x && true` raises a type error, as without optimization, instead of returning `5` (thanks [`@ethanstoner`](https://github.com/ethanstoner) and Claude [`#1285`](https://github.com/rhaiscript/rhai/pull/1285)).
 
 New features
 ------------
