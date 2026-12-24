@@ -432,6 +432,10 @@ pub fn parse_raw_string_literal(
     while let Some(next_char) = stream.get_next() {
         pos.advance();
 
+        if let Some(ref mut last) = state.last_token {
+            last.push(next_char);
+        }
+
         match (next_char, &mut seen_hashes) {
             // Begin attempt to close string
             ('"', None) => seen_hashes = Some(0),
@@ -583,6 +587,9 @@ pub fn parse_string_literal(
                     stream.get_next();
                     if stream.peek_next() == Some('{') {
                         next_char = '$';
+                        if let Some(ref mut last) = state.last_token {
+                            last.push('$');
+                        }
                     } else {
                         stream.unget('$');
                     }
@@ -694,6 +701,13 @@ pub fn parse_string_literal(
                 escape.clear();
                 pos.new_line();
 
+                // The spaces to skip depend on the column of the opening quote, which may not be
+                // the same in a compressed script, so leave out the continuation altogether.
+                if let Some(ref mut last) = state.last_token {
+                    let len = last.trim_end_matches(&['\r', '\n'][..]).len();
+                    last.truncate(len - 1);
+                }
+
                 #[cfg(not(feature = "no_position"))]
                 {
                     let start_position = start.position().unwrap();
@@ -723,7 +737,11 @@ pub fn parse_string_literal(
 
             // Whitespace to skip
             #[cfg(not(feature = "no_position"))]
-            ch if ch.is_whitespace() && pos.position().unwrap() < skip_space_until => (),
+            ch if ch.is_whitespace() && pos.position().unwrap() < skip_space_until => {
+                if let Some(ref mut last) = state.last_token {
+                    last.pop();
+                }
+            }
 
             // All other characters
             ch => {
@@ -1126,7 +1144,16 @@ fn get_next_token_inner(
                     _ => (),
                 }
 
-                return parse_string_literal(stream, state, pos, c, true, false, true).map_or_else(
+                let literal = parse_string_literal(stream, state, pos, c, true, false, true);
+
+                // Put the skipped new-line back if the text itself starts with another one
+                if let Some(ref mut last) = state.last_token {
+                    if last[1..].starts_with(&['\r', '\n'][..]) {
+                        last.insert(1, '\n');
+                    }
+                }
+
+                return literal.map_or_else(
                     |(err, err_pos)| (Token::LexError(err.into()), err_pos),
                     |(result, interpolated, ..)| {
                         if interpolated {
@@ -1933,6 +1960,11 @@ impl Iterator for TokenIterator<'_> {
                     }
 
                     *compressed += &buf;
+
+                    // A doc-comment starting with `///` ends at the new-line
+                    if matches!(token, Token::Comment(ref comment) if comment.starts_with("//")) {
+                        compressed.push('\n');
+                    }
                 }
             }
         }

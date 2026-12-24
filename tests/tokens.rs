@@ -125,3 +125,67 @@ fn test_compact_script_operator_adjacency() {
         engine.compile(&compacted).unwrap_or_else(|e| panic!("compacted {:?} failed to recompile: {}", compacted, e));
     }
 }
+
+/// Regression: `Engine::compact_script` must keep the text of string literals.
+#[test]
+fn test_compact_script_string_literals() {
+    let engine = Engine::new();
+
+    for source in [
+        // Raw strings
+        "#\"say \"hi\" \\n\"#",
+        "##\"a\"#b\"##",
+        "#\"\"#",
+        "#\"a\n  b\"#",
+        "`${#\"}\"`\"#}`",
+        // Escaped `${`
+        r"`cost \${price} $x \$ \\`",
+        // The first new-line after a back-tick is skipped, the next one is not
+        "`\na`",
+        "`\n\na`",
+        "`\r\n\r\na`",
+        "`\n\na${1}\n\nb${2}`",
+        // Line continuation skips spaces up to the column of the opening quote
+        "\"hello \\\n                          world\"",
+        "\"hello \\\r\n                          world\"",
+        "\"hello \\\nworld \\\n  again\"",
+        "\"a\\\n\"",
+        "\"\\\n\"\"x\"",
+        "`a${ \"in\\\n                             ner\" }b`",
+    ] {
+        let script = format!("let long_name  =  {source};  long_name");
+        let compacted = engine.compact_script(&script).unwrap();
+
+        let expected = engine.eval::<String>(&script).unwrap();
+        let result = engine.eval::<String>(&compacted).unwrap_or_else(|e| panic!("compacted {compacted:?} failed to run: {e}"));
+
+        assert_eq!(result, expected, "{compacted:?}");
+    }
+}
+
+/// Regression: `Engine::compact_script` must end a `///` doc-comment with a new-line, otherwise it
+/// runs into the code that follows.
+#[cfg(not(feature = "no_function"))]
+#[test]
+fn test_compact_script_doc_comments() {
+    let engine = Engine::new();
+
+    let script = "
+        /// Line 1
+        /// Line 2
+        fn foo() { 40 }
+
+        /** Block */
+        fn bar() { 2 }
+
+        foo() + bar()
+    ";
+    let compacted = engine.compact_script(script).unwrap();
+
+    #[cfg(feature = "metadata")]
+    assert_eq!(compacted, "/// Line 1\n/// Line 2\nfn foo(){40}/** Block */fn bar(){2}foo()+bar()");
+    #[cfg(not(feature = "metadata"))]
+    assert_eq!(compacted, "fn foo(){40}fn bar(){2}foo()+bar()");
+
+    assert_eq!(engine.eval::<INT>(&compacted).unwrap(), 42);
+}
