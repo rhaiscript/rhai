@@ -317,6 +317,42 @@ fn test_map_return() {
 }
 
 #[test]
+fn test_map_equality_different_types() {
+    #[derive(Clone)]
+    struct Custom;
+
+    let mut engine = Engine::new();
+    engine.register_fn("byte", || 1_u8);
+    engine.register_fn("custom", || Custom);
+
+    // Property values of different types without an `==` are not equal
+    assert!(!engine.eval::<bool>("#{a: byte()} == #{a: 1}").unwrap());
+    assert!(!engine.eval::<bool>("#{a: 1} == #{a: byte()}").unwrap());
+    assert!(engine.eval::<bool>("#{a: byte()} != #{a: 1}").unwrap());
+    assert!(!engine.eval::<bool>("#{a: #{b: byte()}} == #{a: #{b: 1}}").unwrap());
+    assert!(!engine.eval::<bool>("#{a: 1, b: byte()} == #{a: 1, b: 1}").unwrap());
+    assert!(engine.eval::<bool>("#{a: 1} == #{a: 1}").unwrap());
+
+    // There is no default for values of the same type
+    assert!(matches!(
+        *engine.eval::<bool>("#{a: custom()} == #{a: custom()}").unwrap_err(),
+        EvalAltResult::ErrorFunctionNotFound(f, ..) if f.starts_with("== ")
+    ));
+    assert!(matches!(
+        *engine.eval::<bool>("#{a: #{b: custom()}} == #{a: #{b: custom()}}").unwrap_err(),
+        EvalAltResult::ErrorFunctionNotFound(f, ..) if f.starts_with("== ")
+    ));
+
+    // A registered `==` is still used
+    engine.register_fn("==", |x: u8, y: INT| INT::from(x) == y);
+    assert!(engine.eval::<bool>("#{a: byte()} == #{a: 1}").unwrap());
+
+    // Errors raised by a registered `==` are not hidden
+    engine.register_fn("==", |_: u8, _: Custom| -> Result<bool, Box<EvalAltResult>> { Err("cannot compare".into()) });
+    assert!(engine.eval::<bool>("#{a: byte()} == #{a: custom()}").unwrap_err().to_string().contains("cannot compare"));
+}
+
+#[test]
 #[cfg(not(feature = "no_index"))]
 fn test_map_for() {
     let engine = Engine::new();
@@ -488,4 +524,21 @@ fn test_map_json_shared_loop() {
 
     // The same shared value appearing more than once is not a loop.
     assert_eq!(engine.eval::<String>("let m = #{x: 1}; let f = || m; #{a: m, b: m}.to_json()").unwrap(), r#"{"a":{"x":1},"b":{"x":1}}"#);
+}
+
+#[test]
+fn test_map_to_json_strings() {
+    let engine = Engine::new();
+
+    // Text that Rust's debug format writes with escapes that are not valid in JSON
+    for text in ["\u{2764}\u{fe0f}", "\u{e17}\u{e35}\u{e48}", "10\u{a0}000", "\u{1}\u{1f}\u{7f}", "\"\\\n\r\t'/"] {
+        let mut map = Map::new();
+        map.insert(text.into(), text.into());
+
+        let json = rhai::format_map_as_json(&map);
+        assert!(!json.contains("\\u{"), "{json}");
+        assert_eq!(engine.parse_json(&json, true).unwrap()[text].clone().into_string().unwrap(), text);
+    }
+
+    assert_eq!(engine.eval::<String>(r#"#{"\u2764\ufe0f": "\x01 \"\\\n\r\t'/"}.to_json()"#).unwrap(), "{\"\u{2764}\u{fe0f}\":\"\\u0001 \\\"\\\\\\n\\r\\t'/\"}");
 }

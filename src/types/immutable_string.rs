@@ -442,8 +442,6 @@ impl Sub for ImmutableString {
     fn sub(self, rhs: Self) -> Self::Output {
         if rhs.is_empty() {
             self
-        } else if self.is_empty() {
-            rhs
         } else {
             self.replace(rhs.as_str(), "").into()
         }
@@ -457,8 +455,6 @@ impl Sub for &ImmutableString {
     fn sub(self, rhs: Self) -> Self::Output {
         if rhs.is_empty() {
             self.clone()
-        } else if self.is_empty() {
-            rhs.clone()
         } else {
             self.replace(rhs.as_str(), "").into()
         }
@@ -469,12 +465,8 @@ impl SubAssign<Self> for ImmutableString {
     #[inline]
     fn sub_assign(&mut self, rhs: Self) {
         if !rhs.is_empty() {
-            if self.is_empty() {
-                self.0 = rhs.0;
-            } else {
-                let rhs: SmartString = self.replace(rhs.as_str(), "").into();
-                self.0 = rhs.into();
-            }
+            let rhs: SmartString = self.replace(rhs.as_str(), "").into();
+            self.0 = rhs.into();
         }
     }
 }
@@ -483,12 +475,8 @@ impl SubAssign<&Self> for ImmutableString {
     #[inline]
     fn sub_assign(&mut self, rhs: &Self) {
         if !rhs.is_empty() {
-            if self.is_empty() {
-                self.0 = rhs.0.clone();
-            } else {
-                let rhs: SmartString = self.replace(rhs.as_str(), "").into();
-                self.0 = rhs.into();
-            }
+            let rhs: SmartString = self.replace(rhs.as_str(), "").into();
+            self.0 = rhs.into();
         }
     }
 }
@@ -500,8 +488,6 @@ impl Sub<String> for ImmutableString {
     fn sub(self, rhs: String) -> Self::Output {
         if rhs.is_empty() {
             self
-        } else if self.is_empty() {
-            rhs.into()
         } else {
             self.replace(&rhs, "").into()
         }
@@ -515,8 +501,6 @@ impl Sub<String> for &ImmutableString {
     fn sub(self, rhs: String) -> Self::Output {
         if rhs.is_empty() {
             self.clone()
-        } else if self.is_empty() {
-            rhs.into()
         } else {
             self.replace(&rhs, "").into()
         }
@@ -540,8 +524,6 @@ impl Sub<&str> for ImmutableString {
     fn sub(self, rhs: &str) -> Self::Output {
         if rhs.is_empty() {
             self
-        } else if self.is_empty() {
-            rhs.into()
         } else {
             self.replace(rhs, "").into()
         }
@@ -555,8 +537,6 @@ impl Sub<&str> for &ImmutableString {
     fn sub(self, rhs: &str) -> Self::Output {
         if rhs.is_empty() {
             self.clone()
-        } else if self.is_empty() {
-            rhs.into()
         } else {
             self.replace(rhs, "").into()
         }

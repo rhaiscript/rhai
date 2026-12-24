@@ -1760,7 +1760,20 @@ impl<'e> Vm<'e> {
             }
         }
 
-        self.call_indexer_set(target, index, &mut new_val, pos)
+        // The script asked for this write, so unlike a put-back it must not
+        // ignore a type that cannot be indexed.
+        self.engine
+            .call_indexer_set(
+                &mut self.global,
+                &mut self.caches,
+                target,
+                index,
+                &mut new_val,
+                true,
+                pos,
+            )
+            .map(|_| ())
+            .map_err(|err| err.fill_position(pos))
     }
 
     /// Put an element back into a container that had no reference to give.
@@ -4895,10 +4908,11 @@ impl<'e> Vm<'e> {
                         ))
                     })?;
                     if let Some(slot) = counter_slot {
-                        if slot as usize >= scope.len() {
+                        let index = base + slot as usize;
+                        if index >= scope.len() {
                             return Err(malformed(format!("local slot {slot} is out of scope")));
                         }
-                        *place(scope.get_mut_by_index(slot as usize), "", pos())? =
+                        *place(scope.get_mut_by_index(index), "", pos())? =
                             Dynamic::from_int(iteration.count);
                     }
                     let value = item.map_err(|err| err.fill_position(pos()))?;

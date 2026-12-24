@@ -254,6 +254,33 @@ fn test_string_substring() {
 }
 
 #[test]
+fn test_string_subtract_from_empty() {
+    let engine = Engine::new();
+
+    assert_eq!(engine.eval::<String>(r#""" - "abc""#).unwrap(), "");
+    assert_eq!(engine.eval::<String>(r#"let x = ""; x - "abc""#).unwrap(), "");
+    assert_eq!(engine.eval::<String>(r#"let x = ""; x -= "abc"; x"#).unwrap(), "");
+    assert_eq!(engine.eval::<String>(r#"let x = "abc"; x -= "abc"; x -= "abc"; x"#).unwrap(), "");
+    assert_eq!(engine.eval::<String>(r#"let x = ""; x -= 'a'; x"#).unwrap(), "");
+
+    let empty = ImmutableString::new();
+    let abc: ImmutableString = "abc".into();
+
+    assert_eq!(empty.clone() - abc.clone(), "");
+    assert_eq!(&empty - &abc, "");
+    assert_eq!(empty.clone() - "abc", "");
+    assert_eq!(&empty - "abc", "");
+    assert_eq!(empty.clone() - "abc".to_string(), "");
+    assert_eq!(&empty - "abc".to_string(), "");
+
+    let mut x = empty.clone();
+    x -= &abc;
+    assert_eq!(x, "");
+    x -= abc;
+    assert_eq!(x, "");
+}
+
+#[test]
 fn test_string_empty_inclusive_range() {
     let engine = Engine::new();
 
@@ -521,4 +548,28 @@ fn test_immutable_string() {
     let _sx: String = (&x).into();
     let _ssx: Box<str> = x.clone().into();
     let _ssx: Box<str> = (&x).into();
+}
+
+#[cfg(feature = "internals")]
+#[test]
+fn test_string_interner_eviction() {
+    let mut interner = rhai::StringsInterner::new(8);
+    let mut in_use = Vec::new();
+
+    // A string is only interned the second time it is seen.
+    for len in 1..=9 {
+        let text = "x".repeat(len);
+        let _ = interner.get(text.as_str());
+        let s = interner.get(text.as_str());
+
+        if len == 6 {
+            in_use.push(s);
+        }
+    }
+
+    // The ninth string removes the longest ones that are not in use, except itself.
+    let mut lengths: Vec<_> = (1..=9).filter(|&len| format!("{interner:?}").contains(&format!("\"{}\"", "x".repeat(len)))).collect();
+    lengths.sort();
+
+    assert_eq!(lengths, [1, 2, 3, 6, 9]);
 }
