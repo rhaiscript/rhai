@@ -90,6 +90,18 @@ fn is_shared_method_calls_lower_for_chain_receivers() {
     agree("let a = 41; let f = || a; a.is_shared()", |_| {}, true);
 }
 
+/// The counter's slot counts from the base, like every other slot.
+#[test]
+fn a_for_loop_counter_leaves_caller_variables_alone() {
+    let host = |s: &mut Scope| {
+        s.push("host", lit(42));
+        s.push("name", "caller".to_string());
+    };
+
+    agree("let sum = 0; for (x, i) in 10..13 { sum += x * i; } sum", host, true);
+    agree("let sum = 0; for (x, i) in 0..2 { for (y, j) in 0..3 { sum += i * 10 + j; } } sum + host", host, true);
+}
+
 /// A script integer. Spelled through `INT` because `only_i32` narrows it, and
 /// a caller variable holding the wider type is a host value no operator takes.
 fn lit(value: INT) -> Dynamic {

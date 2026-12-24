@@ -4908,10 +4908,11 @@ impl<'e> Vm<'e> {
                         ))
                     })?;
                     if let Some(slot) = counter_slot {
-                        if slot as usize >= scope.len() {
+                        let index = base + slot as usize;
+                        if index >= scope.len() {
                             return Err(malformed(format!("local slot {slot} is out of scope")));
                         }
-                        *place(scope.get_mut_by_index(slot as usize), "", pos())? =
+                        *place(scope.get_mut_by_index(index), "", pos())? =
                             Dynamic::from_int(iteration.count);
                     }
                     let value = item.map_err(|err| err.fill_position(pos()))?;
