@@ -328,6 +328,10 @@ pub struct TokenizeState {
     ///
     /// Set to `Some` to begin tracking this information.
     pub last_token: Option<SmartString>,
+    /// Accept JSON-only string escapes (`\/`, `\b`, `\f` and surrogate pairs)?
+    ///
+    /// Set by [`Engine::parse_json`][crate::Engine::parse_json].
+    pub(crate) is_json: bool,
 }
 
 /// _(internals)_ Trait that encapsulates a peekable character input stream.
@@ -485,6 +489,36 @@ pub fn parse_raw_string_literal(
     }
 
     Ok((result, first_char))
+}
+
+/// Parse `len` hexadecimal digits of an escape sequence, appending them to `seq`.
+fn parse_hex_digits(
+    stream: &mut (impl InputStream + ?Sized),
+    state: &mut TokenizeState,
+    pos: &mut Position,
+    seq: &mut SmartString,
+    len: usize,
+) -> Result<u32, (LexError, Position)> {
+    let mut out_val: u32 = 0;
+
+    for _ in 0..len {
+        let c = stream
+            .get_next()
+            .ok_or_else(|| (LERR::MalformedEscapeSequence(seq.to_string()), *pos))?;
+
+        pos.advance();
+        seq.push(c);
+        if let Some(ref mut last) = state.last_token {
+            last.push(c);
+        }
+
+        out_val *= 16;
+        out_val += c
+            .to_digit(16)
+            .ok_or_else(|| (LERR::MalformedEscapeSequence(seq.to_string()), *pos))?;
+    }
+
+    Ok(out_val)
 }
 
 /// _(internals)_ Parse a string literal ended by a specified termination character.
@@ -657,7 +691,6 @@ pub fn parse_string_literal(
                 escape.clear();
                 seq.push(ch);
 
-                let mut out_val: u32 = 0;
                 let len = match ch {
                     'x' => 2,
                     'u' => 4,
@@ -665,27 +698,49 @@ pub fn parse_string_literal(
                     c => unreachable!("x or u or U expected but gets '{}'", c),
                 };
 
-                for _ in 0..len {
-                    let c = stream
-                        .get_next()
-                        .ok_or_else(|| (LERR::MalformedEscapeSequence(seq.to_string()), *pos))?;
+                let mut out_val = parse_hex_digits(stream, state, pos, &mut seq, len)?;
 
-                    pos.advance();
-                    seq.push(c);
-                    if let Some(ref mut last) = state.last_token {
-                        last.push(c);
+                // JSON surrogate pair: a high surrogate must be followed by a low surrogate escape
+                if state.is_json && ch == 'u' && (0xD800..0xDC00).contains(&out_val) {
+                    for expected in ['\\', 'u'] {
+                        let c = stream.get_next().ok_or_else(|| {
+                            (LERR::MalformedEscapeSequence(seq.to_string()), *pos)
+                        })?;
+
+                        pos.advance();
+                        seq.push(c);
+                        if let Some(ref mut last) = state.last_token {
+                            last.push(c);
+                        }
+
+                        if c != expected {
+                            return Err((LERR::MalformedEscapeSequence(seq.to_string()), *pos));
+                        }
                     }
 
-                    out_val *= 16;
-                    out_val += c
-                        .to_digit(16)
-                        .ok_or_else(|| (LERR::MalformedEscapeSequence(seq.to_string()), *pos))?;
+                    let low = parse_hex_digits(stream, state, pos, &mut seq, 4)?;
+
+                    if !(0xDC00..0xE000).contains(&low) {
+                        return Err((LERR::MalformedEscapeSequence(seq.to_string()), *pos));
+                    }
+
+                    out_val = 0x10000 + ((out_val - 0xD800) << 10) + (low - 0xDC00);
                 }
 
                 result.push(
                     char::from_u32(out_val)
                         .ok_or_else(|| (LERR::MalformedEscapeSequence(seq.to_string()), *pos))?,
                 );
+            }
+
+            // JSON-only escapes: \/, \b, \f
+            ch @ ('/' | 'b' | 'f') if !escape.is_empty() && state.is_json => {
+                escape.clear();
+                result.push(match ch {
+                    'b' => '\u{8}',
+                    'f' => '\u{c}',
+                    _ => ch,
+                });
             }
 
             // LF - Verbatim
@@ -2022,6 +2077,7 @@ impl Engine {
                     include_comments: false,
                     is_within_text_terminated_by: None,
                     last_token: None,
+                    is_json: false,
                 },
                 pos: Position::new(1, 0),
                 stream: MultiInputsStream {

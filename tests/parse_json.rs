@@ -244,3 +244,51 @@ mod with_metadata {
             if msg == "parse_json (&str | ImmutableString | String)" && *pos == rhai::Position::new(2, 17)));
     }
 }
+
+#[test]
+#[cfg(not(feature = "no_object"))]
+#[cfg(not(feature = "no_ast"))]
+fn test_parse_json_escapes() {
+    let engine = rhai::Engine::new();
+
+    let map = engine.parse_json(r#"{"s": "\ud83d\ude00", "p": "a\/b", "c": "\b\f"}"#, true).unwrap();
+
+    assert_eq!(map["s"].clone().into_immutable_string().expect("s should exist"), "\u{1F600}");
+    assert_eq!(map["p"].clone().into_immutable_string().expect("p should exist"), "a/b");
+    assert_eq!(map["c"].clone().into_immutable_string().expect("c should exist"), "\u{8}\u{c}");
+}
+
+#[test]
+#[cfg(not(feature = "no_object"))]
+#[cfg(not(feature = "no_ast"))]
+fn test_parse_json_lone_surrogate() {
+    let engine = rhai::Engine::new();
+
+    assert!(engine.parse_json(r#"{"s": "\ud83d"}"#, true).is_err());
+    assert!(engine.parse_json(r#"{"s": "\ude00"}"#, true).is_err());
+    assert!(engine.parse_json(r#"{"s": "\ud83d\u0041"}"#, true).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "metadata"))]
+#[cfg(not(feature = "no_object"))]
+#[cfg(not(feature = "no_ast"))]
+fn test_parse_json_script_escapes() {
+    let engine = rhai::Engine::new();
+
+    let map = engine.eval::<rhai::Map>(r#"parse_json("{\"s\": \"\\ud83d\\ude00\", \"p\": \"a\\/b\", \"c\": \"\\b\\f\"}")"#).unwrap();
+
+    assert_eq!(map["s"].clone().into_immutable_string().expect("s should exist"), "\u{1F600}");
+    assert_eq!(map["p"].clone().into_immutable_string().expect("p should exist"), "a/b");
+    assert_eq!(map["c"].clone().into_immutable_string().expect("c should exist"), "\u{8}\u{c}");
+}
+
+#[test]
+#[cfg(not(feature = "no_ast"))]
+fn test_string_json_escapes_still_refused() {
+    let engine = rhai::Engine::new();
+
+    assert!(engine.eval::<String>(r#""\/""#).is_err());
+    assert!(engine.eval::<String>(r#""\b""#).is_err());
+    assert!(engine.eval::<String>(r#""\ud83d\ude00""#).is_err());
+}
