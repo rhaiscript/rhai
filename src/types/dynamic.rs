@@ -386,6 +386,8 @@ impl Dynamic {
 /// If the value is currently borrowed for write, the type name of the shared cell is returned
 /// because the type of the value cannot be determined.
 #[cfg(not(feature = "no_closure"))]
+#[cold]
+#[inline(never)]
 fn shared_type_name(cell: &crate::Shared<crate::Locked<Dynamic>>) -> &'static str {
     crate::func::locked_read(cell).map_or_else(|| cell.type_name(), |guard| guard.type_name())
 }
