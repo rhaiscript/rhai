@@ -381,6 +381,17 @@ impl Dynamic {
     }
 }
 
+/// Get the type name of the value inside a _shared_ value.
+///
+/// If the value is currently borrowed for write, the type name of the shared cell is returned
+/// because the type of the value cannot be determined.
+#[cfg(not(feature = "no_closure"))]
+#[cold]
+#[inline(never)]
+fn shared_type_name(cell: &crate::Shared<crate::Locked<Dynamic>>) -> &'static str {
+    crate::func::locked_read(cell).map_or_else(|| cell.type_name(), |guard| guard.type_name())
+}
+
 impl Hash for Dynamic {
     /// Hash the [`Dynamic`] value.
     ///
@@ -2376,7 +2387,7 @@ impl Dynamic {
                     Union::Unit(..) => Some(()),
                     _ => None,
                 })
-                .ok_or_else(|| cell.type_name()),
+                .ok_or_else(|| shared_type_name(cell)),
             _ => Err(self.type_name()),
         }
     }
@@ -2404,7 +2415,7 @@ impl Dynamic {
                     Union::Int(n, ..) => Some(n),
                     _ => None,
                 })
-                .ok_or_else(|| cell.type_name()),
+                .ok_or_else(|| shared_type_name(cell)),
             _ => Err(self.type_name()),
         }
     }
@@ -2435,7 +2446,7 @@ impl Dynamic {
                     Union::Float(n, ..) => Some(*n),
                     _ => None,
                 })
-                .ok_or_else(|| cell.type_name()),
+                .ok_or_else(|| shared_type_name(cell)),
             _ => Err(self.type_name()),
         }
     }
@@ -2465,7 +2476,7 @@ impl Dynamic {
                     Union::Decimal(ref n, ..) => Some(**n),
                     _ => None,
                 })
-                .ok_or_else(|| cell.type_name()),
+                .ok_or_else(|| shared_type_name(cell)),
             _ => Err(self.type_name()),
         }
     }
@@ -2493,7 +2504,7 @@ impl Dynamic {
                     Union::Bool(b, ..) => Some(b),
                     _ => None,
                 })
-                .ok_or_else(|| cell.type_name()),
+                .ok_or_else(|| shared_type_name(cell)),
             _ => Err(self.type_name()),
         }
     }
@@ -2521,7 +2532,7 @@ impl Dynamic {
                     Union::Char(c, ..) => Some(c),
                     _ => None,
                 })
-                .ok_or_else(|| cell.type_name()),
+                .ok_or_else(|| shared_type_name(cell)),
             _ => Err(self.type_name()),
         }
     }
@@ -2741,7 +2752,7 @@ impl Dynamic {
                     Union::Str(ref s, ..) => Some(s.clone()),
                     _ => None,
                 })
-                .ok_or_else(|| cell.type_name()),
+                .ok_or_else(|| shared_type_name(cell)),
             _ => Err(self.type_name()),
         }
     }
@@ -2772,7 +2783,7 @@ impl Dynamic {
                     Union::Array(ref a, ..) => Some(a.as_ref().clone()),
                     _ => None,
                 })
-                .ok_or_else(|| cell.type_name()),
+                .ok_or_else(|| shared_type_name(cell)),
             _ => Err(self.type_name()),
         }
     }
@@ -2827,7 +2838,7 @@ impl Dynamic {
                     }
                     _ => None,
                 })
-                .ok_or_else(|| cell.type_name()),
+                .ok_or_else(|| shared_type_name(cell)),
             _ => Err(self.type_name()),
         }
     }
@@ -2858,7 +2869,7 @@ impl Dynamic {
                     Union::Blob(ref b, ..) => Some(b.as_ref().clone()),
                     _ => None,
                 })
-                .ok_or_else(|| cell.type_name()),
+                .ok_or_else(|| shared_type_name(cell)),
             _ => Err(self.type_name()),
         }
     }
