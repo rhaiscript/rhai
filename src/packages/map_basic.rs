@@ -2,7 +2,7 @@
 
 use crate::engine::OP_EQUALS;
 use crate::plugin::*;
-use crate::{def_package, Dynamic, FnPtr, Map, NativeCallContext, RhaiResultOf, INT};
+use crate::{def_package, Dynamic, FnPtr, Map, NativeCallContext, RhaiResultOf, ERR, INT};
 #[cfg(feature = "no_std")]
 use std::prelude::v1::*;
 use std::{convert::TryFrom, mem};
@@ -223,8 +223,24 @@ mod map_functions {
             for (m1, v1) in map1 {
                 match map2.get_mut(m1) {
                     Some(v2) => {
+                        // Check the types first because `v2` may be consumed by the call
+                        let same_type = v1.type_id() == v2.type_id();
+
                         let equals = ctx
-                            .call_native_fn_raw(OP_EQUALS, true, &mut [v1, v2])?
+                            .call_native_fn_raw(OP_EQUALS, true, &mut [v1, v2])
+                            .or_else(|err| match *err {
+                                ERR::ErrorFunctionNotFound(ref fn_sig, ..)
+                                    if fn_sig.starts_with(OP_EQUALS) =>
+                                {
+                                    if same_type {
+                                        // No default when comparing same type
+                                        Err(err)
+                                    } else {
+                                        Ok(Dynamic::FALSE)
+                                    }
+                                }
+                                _ => Err(err),
+                            })?
                             .as_bool()
                             .unwrap_or(false);
 
