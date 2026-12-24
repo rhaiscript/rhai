@@ -397,7 +397,6 @@ pub use eval::{Caches, GlobalRuntimeState, RangeCase, Target};
 pub use eval::{FnResolutionCache, FnResolutionCacheEntry};
 
 #[cfg(feature = "internals")]
-#[allow(deprecated)]
 pub use func::{
     is_valid_function_name, locked_read, locked_write, FnCallHashes, NativeCallContextStore,
     RhaiFunc,

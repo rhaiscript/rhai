@@ -381,7 +381,6 @@ fn test_var_resolver1() {
     #[cfg(not(feature = "no_closure"))]
     let shared = base.clone();
 
-    #[allow(deprecated)] // not deprecated but unstable
     engine.on_var(move |name, _, context| {
         match name {
             "MYSTIC_NUMBER" => Ok(Some((42 as INT).into())),
@@ -444,7 +443,6 @@ fn test_var_resolver2() {
     let mut engine = Engine::new();
     let shared_state: INT = 42;
 
-    #[allow(deprecated)]
     engine.on_var(move |name, _, _| if name == "state" { Ok(Some(Dynamic::from(shared_state))) } else { Ok(None) });
 
     assert_eq!(engine.eval::<INT>("state").unwrap(), 42);
@@ -459,7 +457,6 @@ fn test_var_def_filter() {
     let ast = engine.compile("let x = 42;").unwrap();
     let _ = engine.eval_ast::<()>(&ast).unwrap();
 
-    #[allow(deprecated)] // not deprecated but unstable
     engine.on_def_var(|_, info, _| match (info.name(), info.nesting_level()) {
         ("x", 0 | 1) => Ok(false),
         _ => Ok(true),

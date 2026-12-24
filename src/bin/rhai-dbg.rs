@@ -607,7 +607,6 @@ fn main() {
     // Hook up debugger
     let lines: Vec<_> = script.trim().lines().map(|s| s.to_string()).collect();
 
-    #[allow(deprecated)]
     engine.register_debugger(
         // Store the current source in the debugger state
         |engine, mut debugger| {

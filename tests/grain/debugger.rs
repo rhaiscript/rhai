@@ -72,7 +72,6 @@ fn breaking(points: Vec<BreakPoint>, reply: impl Fn(&[Stop]) -> DebuggerCommand 
     let recorded = log.clone();
 
     let mut engine = Engine::new();
-    #[allow(deprecated)] // not deprecated but unstable
     engine.register_debugger(
         move |_, mut dbg| {
             dbg.break_points_mut().extend(points.iter().cloned());
@@ -393,7 +392,6 @@ fn a_function_exit_runs_the_rest_of_the_body() {
 #[test]
 fn what_a_callback_declares_does_not_outlive_the_stop() {
     let mut engine = Engine::new();
-    #[allow(deprecated)] // not deprecated but unstable
     engine.register_debugger(
         |_, dbg| dbg,
         |mut context, event, _, _, _| {
