@@ -25,6 +25,7 @@ Bug fixes
 * A function called inside a module now resolves correctly instead of incorrectly using a cached resolution (thanks [`@yuvalrakavy`](https://github.com/yuvalrakavy) [`#1211`](https://github.com/rhaiscript/rhai/pull/1211)).
 * Rhai and Rhai Grain now properly enforce object map size limits in all mutation scenarios ([`#1214`](https://github.com/rhaiscript/rhai/issues/1214)).
 * Rhai Grain now returns an indexing error when assigning through an index to a value that cannot be indexed (e.g. `let m = #{}; m.a[0] = 1;`), as without Grain. Previously the assignment was silently ignored (thanks [`@imeerkhurram`](https://github.com/imeerkhurram) [`#1270`](https://github.com/rhaiscript/rhai/pull/1270)).
+* In Rhai Grain, calling a method on the bare name of a script function (e.g. `fn f() { 42 } f.call()` or `f.curry(1)`) no longer fails with `Variable not found` (thanks [`@RaahilRussell`](https://github.com/RaahilRussell) [`#1282`](https://github.com/rhaiscript/rhai/pull/1282)).
 * `drain` and `retain` on an object map now keep the entry whose filter function raises an error in the map, as for arrays. Previously that entry was removed from the map and not returned, so it was lost (thanks [`@sohan-bhat`](https://github.com/sohan-bhat) [`#1260`](https://github.com/rhaiscript/rhai/pull/1260)).
 * (Fuzzing) Fixed panic when assigning to a property of a constant object.
 * Function parameters are no longer incorrectly replaced by same-named constants from an external `Scope` during optimization ([`#1231`](https://github.com/rhaiscript/rhai/pull/1231)).
