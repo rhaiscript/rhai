@@ -205,7 +205,7 @@ impl Engine {
                     unreachable!("Range or RangeInclusive expected but gets {:?}", idx);
                 };
 
-                let field_value = (*value & mask) >> shift;
+                let field_value = ((*value & mask) as crate::UNSIGNED_INT >> shift) as crate::INT;
 
                 Ok(Target::BitField {
                     source: target,
