@@ -153,21 +153,15 @@ impl Expression<'_> {
     ///
     /// * whether to rewind the [`Scope`][crate::Scope] after evaluation if the expression is a [`StmtBlock`][crate::ast::StmtBlock]
     ///
-    /// # WARNING - Unstable API
-    ///
-    /// This API is volatile and may change in the future.
-    ///
     /// # WARNING - Low Level API
     ///
     /// This function is _extremely_ low level.  It evaluates an expression from an [`AST`][crate::AST].
-    #[deprecated = "This API is NOT deprecated, but it is considered volatile and may change in the future."]
     #[inline(always)]
     pub fn eval_with_context_raw(
         &self,
         context: &mut EvalContext,
         rewind_scope: bool,
     ) -> RhaiResult {
-        #[allow(deprecated)]
         context.eval_expression_tree_raw(self, rewind_scope)
     }
     /// Get the value of this expression if it is a variable name or a string constant.

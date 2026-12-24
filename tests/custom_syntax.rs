@@ -76,12 +76,7 @@ fn test_custom_syntax() {
                 }
 
                 // Do not rewind if the variable is upper-case
-                let _: Dynamic = if var_name.to_uppercase() == var_name {
-                    #[allow(deprecated)] // not deprecated but unstable
-                    context.eval_expression_tree_raw(stmt, false)
-                } else {
-                    context.eval_expression_tree(stmt)
-                }?;
+                let _: Dynamic = if var_name.to_uppercase() == var_name { context.eval_expression_tree_raw(stmt, false) } else { context.eval_expression_tree(stmt) }?;
 
                 count += 1;
 

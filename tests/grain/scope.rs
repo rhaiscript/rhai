@@ -10,11 +10,6 @@
 //! its host supplied used to be a fragment, and a program with a fragment in
 //! it cannot be written to an artifact at all.
 
-// `on_var` carries Rhai's "volatile, may change" marker rather than a real
-// deprecation — the same one `eval_expression_tree_raw` carries. Registering a
-// resolver is the only way to test that the VM consults one.
-#![allow(deprecated)]
-
 // Only the engine is wanted here; the corpus scripts belong to the harnesses
 // that run all of them.
 use super::corpus;

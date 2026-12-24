@@ -317,6 +317,42 @@ fn test_map_return() {
 }
 
 #[test]
+fn test_map_equality_different_types() {
+    #[derive(Clone)]
+    struct Custom;
+
+    let mut engine = Engine::new();
+    engine.register_fn("byte", || 1_u8);
+    engine.register_fn("custom", || Custom);
+
+    // Property values of different types without an `==` are not equal
+    assert!(!engine.eval::<bool>("#{a: byte()} == #{a: 1}").unwrap());
+    assert!(!engine.eval::<bool>("#{a: 1} == #{a: byte()}").unwrap());
+    assert!(engine.eval::<bool>("#{a: byte()} != #{a: 1}").unwrap());
+    assert!(!engine.eval::<bool>("#{a: #{b: byte()}} == #{a: #{b: 1}}").unwrap());
+    assert!(!engine.eval::<bool>("#{a: 1, b: byte()} == #{a: 1, b: 1}").unwrap());
+    assert!(engine.eval::<bool>("#{a: 1} == #{a: 1}").unwrap());
+
+    // There is no default for values of the same type
+    assert!(matches!(
+        *engine.eval::<bool>("#{a: custom()} == #{a: custom()}").unwrap_err(),
+        EvalAltResult::ErrorFunctionNotFound(f, ..) if f.starts_with("== ")
+    ));
+    assert!(matches!(
+        *engine.eval::<bool>("#{a: #{b: custom()}} == #{a: #{b: custom()}}").unwrap_err(),
+        EvalAltResult::ErrorFunctionNotFound(f, ..) if f.starts_with("== ")
+    ));
+
+    // A registered `==` is still used
+    engine.register_fn("==", |x: u8, y: INT| INT::from(x) == y);
+    assert!(engine.eval::<bool>("#{a: byte()} == #{a: 1}").unwrap());
+
+    // Errors raised by a registered `==` are not hidden
+    engine.register_fn("==", |_: u8, _: Custom| -> Result<bool, Box<EvalAltResult>> { Err("cannot compare".into()) });
+    assert!(engine.eval::<bool>("#{a: byte()} == #{a: custom()}").unwrap_err().to_string().contains("cannot compare"));
+}
+
+#[test]
 #[cfg(not(feature = "no_index"))]
 fn test_map_for() {
     let engine = Engine::new();

@@ -194,7 +194,6 @@ impl<'a, 's, 'ps, 'g, 'c, 't> EvalContext<'a, 's, 'ps, 'g, 'c, 't> {
     #[cfg(any(not(feature = "no_ast"), feature = "grain"))]
     #[inline(always)]
     pub fn eval_expression_tree(&mut self, expr: &crate::Expression) -> crate::RhaiResult {
-        #[allow(deprecated)]
         self.eval_expression_tree_raw(expr, true)
     }
     /// Evaluate an [expression tree][crate::Expression] within this [evaluation context][`EvalContext`].
@@ -203,17 +202,12 @@ impl<'a, 's, 'ps, 'g, 'c, 't> EvalContext<'a, 's, 'ps, 'g, 'c, 't> {
     ///
     /// * whether to rewind the [`Scope`] after evaluation if the expression is a [`StmtBlock`][crate::ast::StmtBlock]
     ///
-    /// # WARNING - Unstable API
-    ///
-    /// This API is volatile and may change in the future.
-    ///
     /// # WARNING - Low Level API
     ///
     /// This function is _extremely_ low level.  It evaluates an expression from an [`AST`][crate::AST],
     /// or runs a compiled Rhai Grain chunk (requires `grain`).
     #[cfg(not(feature = "no_custom_syntax"))]
     #[cfg(any(not(feature = "no_ast"), feature = "grain"))]
-    #[deprecated = "This API is NOT deprecated, but it is considered volatile and may change in the future."]
     #[inline]
     pub fn eval_expression_tree_raw(
         &mut self,

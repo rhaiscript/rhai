@@ -36,7 +36,6 @@ pub use hashing::{
     calc_fn_hash, calc_fn_hash_full, calc_switch_value_hash, calc_var_hash, StraightHashMap,
 };
 #[cfg(feature = "internals")]
-#[allow(deprecated)]
 pub use native::NativeCallContextStore;
 #[allow(unused_imports)]
 pub use native::{

@@ -9,10 +9,6 @@ use std::prelude::v1::*;
 impl Engine {
     /// Provide a callback that will be invoked before each variable access.
     ///
-    /// # WARNING - Unstable API
-    ///
-    /// This API is volatile and may change in the future.
-    ///
     /// # Callback Function Signature
     ///
     /// `Fn(name: &str, index: usize, context: EvalContext) -> Result<Option<Dynamic>, Box<EvalAltResult>>`
@@ -56,7 +52,6 @@ impl Engine {
     /// # Ok(())
     /// # }
     /// ```
-    #[deprecated = "This API is NOT deprecated, but it is considered volatile and may change in the future."]
     #[inline(always)]
     pub fn on_var(
         &mut self,
@@ -68,10 +63,6 @@ impl Engine {
         self
     }
     /// Provide a callback that will be invoked before the definition of each variable .
-    ///
-    /// # WARNING - Unstable API
-    ///
-    /// This API is volatile and may change in the future.
     ///
     /// # Callback Function Signature
     ///
@@ -118,7 +109,6 @@ impl Engine {
     /// # Ok(())
     /// # }
     /// ```
-    #[deprecated = "This API is NOT deprecated, but it is considered volatile and may change in the future."]
     #[inline(always)]
     pub fn on_def_var(
         &mut self,
@@ -546,10 +536,6 @@ impl Engine {
     /// _(debugging)_ Register a callback for debugging.
     /// Exported under the `debugging` feature only.
     ///
-    /// # WARNING - Unstable API
-    ///
-    /// This API is volatile and may change in the future.
-    #[deprecated = "This API is NOT deprecated, but it is considered volatile and may change in the future."]
     #[cfg(feature = "debugging")]
     #[cfg(not(feature = "no_ast"))]
     #[inline(always)]
