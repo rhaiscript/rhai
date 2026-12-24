@@ -542,3 +542,17 @@ fn test_map_to_json_strings() {
 
     assert_eq!(engine.eval::<String>(r#"#{"\u2764\ufe0f": "\x01 \"\\\n\r\t'/"}.to_json()"#).unwrap(), "{\"\u{2764}\u{fe0f}\":\"\\u0001 \\\"\\\\\\n\\r\\t'/\"}");
 }
+
+#[test]
+fn test_map_to_json_chars() {
+    let engine = Engine::new();
+
+    assert_eq!(engine.eval::<String>(r#"#{a: 'x', b: '"', c: '\'', d: '\n', e: '\u200d'}.to_json()"#).unwrap(), "{\"a\":\"x\",\"b\":\"\\\"\",\"c\":\"'\",\"d\":\"\\n\",\"e\":\"\u{200d}\"}");
+
+    let mut map = Map::new();
+    map.insert("a".into(), 'x'.into());
+    assert_eq!(rhai::format_map_as_json(&map), r#"{"a":"x"}"#);
+
+    #[cfg(not(feature = "no_index"))]
+    assert_eq!(engine.eval::<String>("#{a: ['x', #{b: 'y'}]}.to_json()").unwrap(), r#"{"a":["x",{"b":"y"}]}"#);
+}
