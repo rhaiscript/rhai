@@ -57,6 +57,7 @@ Bug fixes
 * Comparing an exclusive range with an inclusive one using `==` (e.g. `(0..3) == (0..=3)`) now returns `false` instead of raising a `Function not found` error, just as `!=` already returned `true` (thanks [`@alex00010`](https://github.com/alex00010) [`#1271`](https://github.com/rhaiscript/rhai/pull/1271)).
 * The optimizer no longer ignores an operator registered for a custom type or a range when both operands are constant, so with a registered `==` for a range and an integer, `(0..3) == 3` gives the same result as with variables (thanks [`@alex00010`](https://github.com/alex00010) [`#1271`](https://github.com/rhaiscript/rhai/pull/1271)).
 * The value of a `switch` or of `break` in a closure is now a copy when it is a captured variable. Previously it stayed linked to the variable, so with `let d = 2; let a = [1].map(|x| { switch x { 1 => d } });`, changing `d` also changed `a[0]` and vice versa, and it panicked when a limit such as `max_array_size` was set (thanks [`@bardrop`](https://github.com/bardrop) [`#1274`](https://github.com/rhaiscript/rhai/pull/1274)).
+* Subtracting a string from an empty string (e.g. `"" - "abc"`, or `x -= "abc"` when `x` is empty) now returns an empty string instead of the string being subtracted (thanks [`@rawsun007`](https://github.com/rawsun007) [`#1275`](https://github.com/rhaiscript/rhai/pull/1275)).
 
 New features
 ------------
