@@ -254,6 +254,33 @@ fn test_string_substring() {
 }
 
 #[test]
+fn test_string_subtract_from_empty() {
+    let engine = Engine::new();
+
+    assert_eq!(engine.eval::<String>(r#""" - "abc""#).unwrap(), "");
+    assert_eq!(engine.eval::<String>(r#"let x = ""; x - "abc""#).unwrap(), "");
+    assert_eq!(engine.eval::<String>(r#"let x = ""; x -= "abc"; x"#).unwrap(), "");
+    assert_eq!(engine.eval::<String>(r#"let x = "abc"; x -= "abc"; x -= "abc"; x"#).unwrap(), "");
+    assert_eq!(engine.eval::<String>(r#"let x = ""; x -= 'a'; x"#).unwrap(), "");
+
+    let empty = ImmutableString::new();
+    let abc: ImmutableString = "abc".into();
+
+    assert_eq!(empty.clone() - abc.clone(), "");
+    assert_eq!(&empty - &abc, "");
+    assert_eq!(empty.clone() - "abc", "");
+    assert_eq!(&empty - "abc", "");
+    assert_eq!(empty.clone() - "abc".to_string(), "");
+    assert_eq!(&empty - "abc".to_string(), "");
+
+    let mut x = empty.clone();
+    x -= &abc;
+    assert_eq!(x, "");
+    x -= abc;
+    assert_eq!(x, "");
+}
+
+#[test]
 fn test_string_empty_inclusive_range() {
     let engine = Engine::new();
 
