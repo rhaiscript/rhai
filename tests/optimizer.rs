@@ -1,4 +1,7 @@
 #![cfg(not(feature = "no_optimize"))]
+#[cfg(not(feature = "no_module"))]
+#[cfg(not(feature = "no_object"))]
+use rhai::{module_resolvers::StaticModuleResolver, Map, Module, Shared};
 use rhai::{Engine, FuncRegistration, OptimizationLevel, Scope, INT};
 
 #[test]
@@ -246,6 +249,46 @@ fn test_optimizer_const_map() {
 
         let res = engine.eval_ast::<bool>(&ast).expect(&format!("Failed to evaluate expression: {expr}"));
         assert!(res, "Constant map optimization failed for expression: {} => {:?}", expr, ast);
+    }
+}
+
+#[cfg(not(feature = "no_module"))]
+#[cfg(not(feature = "no_object"))]
+#[test]
+fn test_optimizer_module_constant_map() {
+    let mut inner = Module::new();
+    inner.set_var("K", Engine::new().eval::<Map>("#{x: 42, only: 7}").unwrap());
+
+    let mut resolver = StaticModuleResolver::new();
+    resolver.insert("inner", inner.clone());
+    let inner = Shared::new(inner);
+
+    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+        let mut engine = Engine::new();
+        engine.set_optimization_level(level);
+        engine.set_module_resolver(resolver.clone());
+        engine.register_static_module("fixed", inner.clone());
+
+        // The module's constant is read, not the constant of the same name in the script
+        for script in [
+            r#"const K = #{x: 1}; import "inner" as m; m::K.x"#,
+            r#"const K = #{x: 1}; import "inner" as m; m::K.only * 6"#,
+            "const K = #{x: 1}; fixed::K.x",
+            #[cfg(not(feature = "no_index"))]
+            r#"const K = #{x: 1}; import "inner" as m; m::K["x"]"#,
+            #[cfg(not(feature = "no_index"))]
+            r#"const K = #{x: 1}; fixed::K["x"]"#,
+        ] {
+            assert_eq!(engine.eval::<INT>(script).unwrap(), 42, "{script} ({level:?})");
+        }
+
+        // The script's own constant is not affected
+        assert_eq!(engine.eval::<INT>(r#"const K = #{x: 1}; import "inner" as m; K.x + m::K.x"#).unwrap(), 43, "{level:?}");
+
+        // A script with no functions only finds `global::K` because the optimizer replaces it
+        if level != OptimizationLevel::None {
+            assert_eq!(engine.eval::<INT>("const K = #{x: 42}; global::K.x").unwrap(), 42, "{level:?}");
+        }
     }
 }
 
