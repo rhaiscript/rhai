@@ -444,6 +444,11 @@ pub const CASES: &[Case] = &[
     // inside a coalescing expression, not just a direct statement, or it
     // pushes nothing for the loop's exhausted-normally path to skip past.
     case("for_loop_break_value_through_coalesce", "for n in 0..10 { let x = if n <= 5 { n }; x ?? break 42; }"),
+    // A nested loop must not hide a `break` value that comes after it in the
+    // same statement, and a `break` in its condition belongs to the outer loop.
+    case("loop_break_value_after_nested_loop", "let i = 0; loop { i += 1; if i > 2 { while i < 10 { i += 1; } break i; } }"),
+    case("loop_break_value_in_nested_loop_condition", "loop { let x = (); while x ?? break 5 { } }"),
+    case("loop_break_after_nested_loop_break_value", "let i = 0; loop { i += 1; if i > 2 { loop { break i; } break; } }"),
     // A top-level loop is the script's implicit return value, so an omitted
     // discarded-loop value has to be materialized as unit before `Return`.
     case("loop_implicit_unit", "loop { break; }"),

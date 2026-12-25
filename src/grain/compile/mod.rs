@@ -2797,7 +2797,7 @@ fn declaration_order(def: &ScriptFuncDef) -> (&str, usize, Option<&str>) {
 }
 
 /// Check whether a statement block or statement contains a `break` with an
-/// expression value targeting this loop level (stopping at nested loops).
+/// expression value targeting this loop level (not the body of a nested loop).
 fn has_break_value(stmt: &Stmt) -> bool {
     let mut has_value = false;
     let mut path = Vec::new();
@@ -2806,10 +2806,21 @@ fn has_break_value(stmt: &Stmt) -> bool {
         Some(ASTNode::Stmt(Stmt::BreakLoop(Some(..), flags, ..)))
             if flags.contains(ASTFlags::BREAK) =>
         {
-            has_value = true;
-            false
+            // Returning `false` ends the whole walk, so a nested loop cannot be
+            // skipped that way: a `break` for this level may come after it. The
+            // condition of a nested loop is an expression and still belongs to
+            // this level, only the statements of its body do not.
+            has_value = !path.windows(2).any(|nodes| {
+                matches!(
+                    nodes,
+                    [
+                        ASTNode::Stmt(Stmt::For(..) | Stmt::While(..) | Stmt::Do(..)),
+                        ASTNode::Stmt(..)
+                    ]
+                )
+            });
+            !has_value
         }
-        Some(ASTNode::Stmt(Stmt::For(..) | Stmt::While(..) | Stmt::Do(..))) => false,
         _ => true,
     });
 
