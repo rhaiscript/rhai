@@ -1309,19 +1309,26 @@ mod string_functions {
             return Ok(());
         }
 
-        let p = string.make_mut();
-
-        for _ in 0..(len - orig_len) {
-            p.push(character);
-        }
+        let added_chars = len - orig_len;
 
         #[cfg(not(feature = "unchecked"))]
-        if _ctx.engine().max_string_size() > 0 && string.len() > _ctx.engine().max_string_size() {
+        if _ctx.engine().max_string_size() > 0
+            && string
+                .len()
+                .saturating_add(added_chars.saturating_mul(character.len_utf8()))
+                > _ctx.engine().max_string_size()
+        {
             return Err(crate::ERR::ErrorDataTooLarge(
                 "Length of string".to_string(),
                 crate::Position::NONE,
             )
             .into());
+        }
+
+        let p = string.make_mut();
+
+        for _ in 0..added_chars {
+            p.push(character);
         }
 
         Ok(())
@@ -1380,25 +1387,35 @@ mod string_functions {
             return Ok(());
         }
 
+        #[cfg(not(feature = "unchecked"))]
+        if _ctx.engine().max_string_size() > 0 {
+            let added_chars = len - str_len;
+            let full_repeats = added_chars / padding_len;
+            let rem_chars = added_chars % padding_len;
+            let rem_bytes: usize = padding.chars().take(rem_chars).map(char::len_utf8).sum();
+            let added_bytes = full_repeats
+                .saturating_mul(padding.len())
+                .saturating_add(rem_bytes);
+
+            if string.len().saturating_add(added_bytes) > _ctx.engine().max_string_size() {
+                return Err(crate::ERR::ErrorDataTooLarge(
+                    "Length of string".to_string(),
+                    crate::Position::NONE,
+                )
+                .into());
+            }
+        }
+
         let p = string.make_mut();
 
         while str_len < len {
-            if str_len + padding_len <= len {
+            if len - str_len >= padding_len {
                 p.push_str(padding);
                 str_len += padding_len;
             } else {
                 p.extend(padding.chars().take(len - str_len));
                 str_len = len;
             }
-        }
-
-        #[cfg(not(feature = "unchecked"))]
-        if _ctx.engine().max_string_size() > 0 && string.len() > _ctx.engine().max_string_size() {
-            return Err(crate::ERR::ErrorDataTooLarge(
-                "Length of string".to_string(),
-                crate::Position::NONE,
-            )
-            .into());
         }
 
         Ok(())

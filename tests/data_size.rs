@@ -84,6 +84,67 @@ fn test_max_string_size() {
         EvalAltResult::ErrorDataTooLarge(..)
     ));
 
+    #[cfg(not(feature = "no_object"))]
+    {
+        let mut engine = Engine::new();
+        engine.set_max_string_size(5);
+
+        let mut scope = rhai::Scope::new();
+        scope.push("s", "a");
+        assert!(matches!(*engine.run_with_scope(&mut scope, "s.pad(4, '😀');").unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
+        assert_eq!(scope.get_value::<String>("s").unwrap(), "a");
+
+        assert_eq!(
+            engine
+                .eval::<String>(
+                    r#"
+                        let s = "a";
+                        s.pad(2, '😀');
+                        s
+                    "#
+                )
+                .unwrap(),
+            "a😀"
+        );
+
+        let mut scope = rhai::Scope::new();
+        scope.push("s", "a");
+        assert!(matches!(*engine.run_with_scope(&mut scope, r#"s.pad(3, "x😀");"#).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
+        assert_eq!(scope.get_value::<String>("s").unwrap(), "a");
+
+        assert_eq!(
+            engine
+                .eval::<String>(
+                    r#"
+                        let s = "a";
+                        s.pad(2, "x😀");
+                        s
+                    "#
+                )
+                .unwrap(),
+            "ax"
+        );
+
+        engine.set_max_string_size(6);
+        let mut scope = rhai::Scope::new();
+        scope.push("s", "a");
+        assert!(matches!(*engine.run_with_scope(&mut scope, r#"s.pad(4, "😀b");"#).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
+        assert_eq!(scope.get_value::<String>("s").unwrap(), "a");
+
+        assert_eq!(
+            engine
+                .eval::<String>(
+                    r#"
+                        let s = "a";
+                        s.pad(3, "😀b");
+                        s
+                    "#
+                )
+                .unwrap(),
+            "a😀b"
+        );
+    }
+
     engine.set_max_string_size(0);
 
     assert_eq!(
