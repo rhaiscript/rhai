@@ -2241,11 +2241,14 @@ pub mod array_functions {
         let mut array2 = array2;
 
         for (a1, a2) in array1.iter_mut().zip(array2.iter_mut()) {
+            // Check the types first because `a2` may be consumed by the call
+            let same_type = a1.type_id() == a2.type_id();
+
             if !ctx
                 .call_native_fn_raw(OP_EQUALS, true, &mut [a1, a2])
                 .or_else(|err| match *err {
                     ERR::ErrorFunctionNotFound(ref fn_sig, ..) if fn_sig.starts_with(OP_EQUALS) => {
-                        if a1.type_id() == a2.type_id() {
+                        if same_type {
                             // No default when comparing same type
                             Err(err)
                         } else {

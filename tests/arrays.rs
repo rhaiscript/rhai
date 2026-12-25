@@ -713,3 +713,39 @@ fn test_arrays_sort_comparer_error() {
     let a = r[1].clone().into_array().unwrap();
     assert_eq!(a.iter().map(|v| v.as_int().unwrap()).collect::<Vec<_>>(), [5, 3, 1, 4, 2]);
 }
+
+#[test]
+fn test_arrays_equality_nested_custom_type() {
+    #[derive(Clone)]
+    struct Custom;
+
+    let mut engine = Engine::new();
+    engine.register_fn("byte", || 1_u8);
+    engine.register_fn("custom", || Custom);
+
+    // There is no default for values of the same type, at any depth
+    for script in [
+        "[custom()] == [custom()]",
+        "[[custom()]] == [[custom()]]",
+        "[[custom()]] != [[custom()]]",
+        "[1, [[custom()]]] == [1, [[custom()]]]",
+        #[cfg(not(feature = "no_object"))]
+        "[[[custom()]]].contains([[custom()]])",
+        #[cfg(not(feature = "no_object"))]
+        "[#{a: custom()}] == [#{a: custom()}]",
+    ] {
+        let err = engine.eval::<bool>(script).unwrap_err();
+        assert!(matches!(&*err, rhai::EvalAltResult::ErrorFunctionNotFound(f, ..) if f.starts_with("== ")), "{script}: {err}");
+    }
+
+    // Values of different types without an `==` are still not equal
+    assert!(!engine.eval::<bool>("[[custom()]] == [[1]]").unwrap());
+    assert!(!engine.eval::<bool>("[[custom()]] == [1]").unwrap());
+    #[cfg(not(feature = "only_i32"))]
+    #[cfg(not(feature = "only_i64"))]
+    assert!(!engine.eval::<bool>("[[byte()]] == [[1]]").unwrap());
+
+    // A registered `==` is used for nested values
+    engine.register_fn("==", |_: Custom, _: Custom| true);
+    assert!(engine.eval::<bool>("[[custom()]] == [[custom()]]").unwrap());
+}
