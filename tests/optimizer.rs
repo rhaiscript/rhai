@@ -285,9 +285,17 @@ fn test_optimizer_module_constant_map() {
         // The script's own constant is not affected
         assert_eq!(engine.eval::<INT>(r#"const K = #{x: 1}; import "inner" as m; K.x + m::K.x"#).unwrap(), 43, "{level:?}");
 
-        // A script with no functions only finds `global::K` because the optimizer replaces it
-        if level != OptimizationLevel::None {
-            assert_eq!(engine.eval::<INT>("const K = #{x: 42}; global::K.x").unwrap(), 42, "{level:?}");
+        #[cfg(not(feature = "no_function"))]
+        assert_eq!(engine.eval::<INT>("const K = #{x: 42}; fn get() { global::K.x } get()").unwrap(), 42, "{level:?}");
+
+        // `global` can also be a module
+        engine.register_static_module("global", inner.clone());
+        for script in [
+            "const K = #{x: 1}; global::K.x",
+            #[cfg(not(feature = "no_index"))]
+            r#"const K = #{x: 1}; global::K["x"]"#,
+        ] {
+            assert_eq!(engine.eval::<INT>(script).unwrap(), 42, "{script} ({level:?})");
         }
     }
 }
