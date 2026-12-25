@@ -4,7 +4,7 @@ use rhai::{
     serde::{from_dynamic, to_dynamic},
     Dynamic, Engine, ImmutableString, Scope, INT,
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{de::IntoDeserializer, Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -51,6 +51,37 @@ fn test_serde_ser_integer_types() {
     assert!(to_dynamic(42_u16).unwrap().is_int());
     assert!(to_dynamic(42_u32).unwrap().is_int());
     assert!(to_dynamic(42_u64).unwrap().is_int());
+}
+
+#[test]
+fn test_serde_integer_out_of_range() {
+    type Error = serde::de::value::Error;
+
+    let min = i128::from(INT::MIN);
+    let max = i128::from(INT::MAX);
+
+    for value in [min, max] {
+        let deserializer = IntoDeserializer::<Error>::into_deserializer(value);
+
+        assert_eq!(to_dynamic(value).unwrap().as_int().unwrap(), value as INT);
+        assert_eq!(Dynamic::deserialize(deserializer).unwrap().as_int().unwrap(), value as INT);
+    }
+
+    for value in [i128::MIN, min - 1, max + 1, i128::MAX] {
+        let deserializer = IntoDeserializer::<Error>::into_deserializer(value);
+
+        // a float, a decimal or an error, depending on the features
+        assert!(!matches!(to_dynamic(value), Ok(v) if v.is_int()), "{value}");
+        assert!(!matches!(Dynamic::deserialize(deserializer), Ok(v) if v.is_int()), "{value}");
+    }
+
+    #[cfg(feature = "only_i32")]
+    for value in [i64::MIN, i64::from(INT::MIN) - 1, i64::from(INT::MAX) + 1] {
+        let deserializer = IntoDeserializer::<Error>::into_deserializer(value);
+
+        assert!(!matches!(to_dynamic(value), Ok(v) if v.is_int()), "{value}");
+        assert!(!matches!(Dynamic::deserialize(deserializer), Ok(v) if v.is_int()), "{value}");
+    }
 }
 
 #[test]

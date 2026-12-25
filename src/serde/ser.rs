@@ -135,8 +135,8 @@ impl Serializer for &mut DynamicSerializer {
         return Ok(v.into());
 
         #[cfg(feature = "only_i32")]
-        if v <= INT::MAX as i64 {
-            return Ok(Dynamic::from(v as INT));
+        if let Ok(v) = INT::try_from(v) {
+            return Ok(Dynamic::from_int(v));
         }
 
         #[allow(unreachable_code)]
@@ -155,8 +155,8 @@ impl Serializer for &mut DynamicSerializer {
 
     #[inline]
     fn serialize_i128(self, v: i128) -> RhaiResultOf<Self::Ok> {
-        if v <= i128::from(INT::MAX) {
-            return Ok(Dynamic::from(v as INT));
+        if let Ok(v) = INT::try_from(v) {
+            return Ok(Dynamic::from_int(v));
         }
 
         #[allow(unreachable_code)]
