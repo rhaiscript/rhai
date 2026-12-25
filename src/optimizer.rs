@@ -1019,7 +1019,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             }
             // module::var.rhs - never a constant defined in the script (except `global`)
             #[cfg(not(feature = "no_module"))]
-            (Expr::Variable(v, ..), rhs) if !v.2.is_empty() && v.2.root() != "global" => optimize_expr(rhs, state, true),
+            (Expr::Variable(v, ..), rhs) if !v.2.is_empty() && v.2.root() != crate::engine::KEYWORD_GLOBAL => optimize_expr(rhs, state, true),
             // var.property where var is a constant map
             (Expr::Variable(v, _, pos) , Expr::Property(p, ..))  if state.propagate_constants && state.find_literal_constant(&v.1).map_or(false,Dynamic::is_map) => {
                 let v = state.find_literal_constant(&v.1).unwrap().as_map_ref().unwrap().get(p.2.as_str()).cloned().unwrap_or(Dynamic::UNIT);
@@ -1130,7 +1130,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             }
             // module::var[rhs] - never a constant defined in the script (except `global`)
             #[cfg(not(feature = "no_module"))]
-            (Expr::Variable(v, ..), rhs) if !v.2.is_empty() && v.2.root() != "global" => optimize_expr(rhs, state, true),
+            (Expr::Variable(v, ..), rhs) if !v.2.is_empty() && v.2.root() != crate::engine::KEYWORD_GLOBAL => optimize_expr(rhs, state, true),
             // var[property] where var is a constant map variable
             #[cfg(not(feature = "no_object"))]
             (Expr::Variable(v, _, pos) , Expr::StringConstant(s, ..))  if state.propagate_constants && state.find_literal_constant(&v.1).map_or(false, Dynamic::is_map) => {
