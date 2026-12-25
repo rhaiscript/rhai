@@ -552,6 +552,7 @@ fn test_map_to_json_non_finite_floats() {
     assert_eq!(engine.eval::<String>("#{a: 1.0 / 0.0}.to_json()").unwrap(), r#"{"a":null}"#);
     assert_eq!(engine.eval::<String>("#{a: -1.0 / 0.0}.to_json()").unwrap(), r#"{"a":null}"#);
     assert_eq!(engine.eval::<String>("#{a: 0.0 / 0.0}.to_json()").unwrap(), r#"{"a":null}"#);
+    #[cfg(not(feature = "no_index"))]
     assert_eq!(engine.eval::<String>("#{a: [1.0 / 0.0, 0.5, 0.0 / 0.0], b: #{c: -1.0 / 0.0}}.to_json()").unwrap(), r#"{"a":[null,0.5,null],"b":{"c":null}}"#);
 
     let mut map = Map::new();
