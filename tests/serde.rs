@@ -352,6 +352,69 @@ fn test_serde_de_primary_types() {
     assert_eq!("hello", from_dynamic::<String>(&"hello".to_string().into()).unwrap());
 }
 
+#[test]
+#[cfg(not(feature = "no_float"))]
+fn test_serde_de_float_widths() {
+    assert_eq!(1.1, from_dynamic::<f32>(&to_dynamic(1.1_f32).unwrap()).unwrap());
+    assert_eq!(1.5, from_dynamic::<f64>(&to_dynamic(1.5_f64).unwrap()).unwrap());
+
+    assert_eq!(1.5, from_dynamic::<f32>(&Dynamic::from(1.5_f64)).unwrap());
+    assert_eq!(1.5, from_dynamic::<f64>(&Dynamic::from(1.5_f32)).unwrap());
+
+    assert!(from_dynamic::<f32>(&to_dynamic(f32::NAN).unwrap()).unwrap().is_nan());
+    assert_eq!(f32::NEG_INFINITY, from_dynamic::<f32>(&to_dynamic(f32::NEG_INFINITY).unwrap()).unwrap());
+
+    assert!(from_dynamic::<f32>(&"1.5".into()).is_err());
+    assert!(from_dynamic::<f64>(&true.into()).is_err());
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(untagged)]
+    enum Number {
+        Float(f64),
+    }
+
+    assert_eq!(Number::Float(1.5), from_dynamic(&Dynamic::from(1.5_f32)).unwrap());
+    assert_eq!(Number::Float(1.5), from_dynamic(&Dynamic::from(1.5_f64)).unwrap());
+}
+
+#[test]
+#[cfg(not(feature = "no_float"))]
+#[cfg(not(feature = "no_index"))]
+#[cfg(not(feature = "no_object"))]
+fn test_serde_de_float_widths_struct() {
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Test {
+        a: f32,
+        b: f64,
+        c: Option<f32>,
+        d: Vec<f64>,
+    }
+
+    let value = Test { a: 1.1, b: 2.5, c: Some(3.3), d: vec![4.5, -0.5] };
+    assert_eq!(value, from_dynamic(&to_dynamic(&value).unwrap()).unwrap());
+
+    let result = Engine::new().eval::<Dynamic>("#{a: 1.5, b: 2.5, c: (), d: [4.5]}").unwrap();
+    assert_eq!(Test { a: 1.5, b: 2.5, c: None, d: vec![4.5] }, from_dynamic(&result).unwrap());
+}
+
+#[test]
+#[cfg(feature = "decimal")]
+#[cfg(not(feature = "no_float"))]
+fn test_serde_de_decimal_as_float() {
+    let d = Dynamic::from_decimal(Decimal::new(123456, 3));
+
+    assert_eq!(123.456, from_dynamic::<f32>(&d).unwrap());
+    assert_eq!(123.456, from_dynamic::<f64>(&d).unwrap());
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    #[serde(untagged)]
+    enum Number {
+        Float(FLOAT),
+    }
+
+    assert_eq!(Number::Float(123.456), from_dynamic(&d).unwrap());
+}
+
 #[cfg(not(feature = "no_object"))]
 #[test]
 fn test_serde_de_variants() {
@@ -389,6 +452,10 @@ fn test_serde_de_integer_types() {
     assert_eq!(42, from_dynamic::<u16>(&Dynamic::from(42 as INT)).unwrap());
     assert_eq!(42, from_dynamic::<u32>(&Dynamic::from(42 as INT)).unwrap());
     assert_eq!(42, from_dynamic::<u64>(&Dynamic::from(42 as INT)).unwrap());
+    assert_eq!(42, from_dynamic::<i128>(&Dynamic::from(42 as INT)).unwrap());
+
+    assert_eq!(i128::MAX, from_dynamic::<i128>(&Dynamic::from(i128::MAX)).unwrap());
+    assert_eq!(i128::MIN, from_dynamic::<i128>(&Dynamic::from(i128::MIN)).unwrap());
 }
 
 #[test]
