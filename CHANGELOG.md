@@ -61,7 +61,7 @@ Bug fixes
 * Subtracting a string from an empty string (e.g. `"" - "abc"`, or `x -= "abc"` when `x` is empty) now returns an empty string instead of the string being subtracted (thanks [`@rawsun007`](https://github.com/rawsun007) [`#1275`](https://github.com/rhaiscript/rhai/pull/1275)).
 * Comparing two object maps with `==` or `!=` no longer raises a `Function not found` error when the values of a property have different types with no `==` between them (e.g. `u8` and `INT`). They are now treated as not equal, as for arrays (thanks [`@alex00010`](https://github.com/alex00010) [`#1276`](https://github.com/rhaiscript/rhai/pull/1276)).
 * A type error on a variable captured by a closure (e.g. `let x = 1; let f = || x; if x { 2 }`) now names the type of the value (e.g. `i64`) instead of `alloc::rc::Rc<core::cell::RefCell<rhai::types::dynamic::Dynamic>>`. The same applies to `Dynamic::as_int`, `Dynamic::into_array` and similar methods called on a shared value (thanks [`@thekuddlekoala`](https://github.com/thekuddlekoala) [`#1277`](https://github.com/rhaiscript/rhai/pull/1277)).
-* `to_json` (without the `metadata` feature) and `format_map_as_json` now write a character as a JSON string, so `#{a: 'x'}` gives `{"a":"x"}` instead of `{"a":'x'}`, which is not valid JSON. This matches the `metadata` feature.
+* `to_json` (without the `metadata` feature) and `format_map_as_json` now write a character as a JSON string, so `#{a: 'x'}` gives `{"a":"x"}` instead of `{"a":'x'}`, which is not valid JSON. This matches the `metadata` feature (thanks [`@ZhenyangZent`](https://github.com/ZhenyangZent) [`#1287`](https://github.com/rhaiscript/rhai/pull/1287)).
 
 New features
 ------------
