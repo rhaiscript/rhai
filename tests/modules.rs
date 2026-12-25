@@ -1017,6 +1017,121 @@ fn test_module_grain() {
 }
 
 #[test]
+#[cfg(not(feature = "no_std"))]
+#[cfg(any(not(target_family = "wasm"), not(target_os = "unknown")))]
+fn test_module_file_restrict_to_base_path() {
+    use rhai::{module_resolvers::FileModuleResolver, ModuleResolver};
+
+    let temp_dir = std::env::temp_dir().join(format!("rhai_base_path_test_{}", std::process::id()));
+    let base_dir = temp_dir.join("scripts");
+    std::fs::create_dir_all(base_dir.join("sub")).unwrap();
+
+    std::fs::write(temp_dir.join("outside.rhai"), "export const ANSWER = 1;").unwrap();
+    // An empty path gives the name of the base path plus the extension
+    std::fs::write(temp_dir.join("scripts.rhai"), "export const ANSWER = 1;").unwrap();
+    std::fs::write(base_dir.join("inside.rhai"), "export const ANSWER = 42;").unwrap();
+    std::fs::write(base_dir.join("sub").join("inside.rhai"), "export const ANSWER = 42;").unwrap();
+
+    let engine = Engine::new();
+    let load = |resolver: &FileModuleResolver, source: Option<&str>, path: &str| {
+        let module = resolver.resolve(&engine, source, path, Position::NONE)?;
+        Ok::<_, Box<EvalAltResult>>(module.get_var_value::<INT>("ANSWER").unwrap())
+    };
+
+    let absolute = temp_dir.join("outside");
+    let absolute = absolute.to_str().unwrap();
+
+    let inside = ["inside", "./inside", "sub/inside"];
+    let outside = ["../outside", "sub/../../outside", absolute, ""];
+
+    let mut resolver = FileModuleResolver::new_with_path(&base_dir);
+
+    // Not restricted by default - this also puts all modules into the cache
+    assert!(!resolver.is_restricted_to_base_path());
+
+    for path in inside {
+        assert_eq!(load(&resolver, None, path).unwrap(), 42, "{path}");
+    }
+    for path in outside {
+        assert_eq!(load(&resolver, None, path).unwrap(), 1, "{path}");
+        assert!(resolver.resolve_ast(&engine, None, path, Position::NONE).unwrap().is_ok(), "{path}");
+    }
+
+    resolver.restrict_to_base_path(true);
+    assert!(resolver.is_restricted_to_base_path());
+
+    for path in inside {
+        assert_eq!(load(&resolver, None, path).unwrap(), 42, "{path}");
+        assert!(resolver.resolve_ast(&engine, None, path, Position::NONE).unwrap().is_ok(), "{path}");
+    }
+    for path in outside.into_iter().chain(["missing", "../missing"]) {
+        let err = load(&resolver, None, path).unwrap_err();
+        assert!(matches!(*err, EvalAltResult::ErrorModuleNotFound(..)), "{path}: {err}");
+        let err = resolver.resolve_ast(&engine, None, path, Position::NONE).unwrap().unwrap_err();
+        assert!(matches!(*err, EvalAltResult::ErrorModuleNotFound(..)), "{path}: {err}");
+    }
+
+    // Symbolic links
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        symlink(base_dir.join("inside.rhai"), base_dir.join("link_inside.rhai")).unwrap();
+        symlink(temp_dir.join("outside.rhai"), base_dir.join("link_outside.rhai")).unwrap();
+        symlink(&temp_dir, base_dir.join("link_dir")).unwrap();
+
+        assert_eq!(load(&resolver, None, "link_inside").unwrap(), 42);
+
+        for path in ["link_outside", "link_dir/outside"] {
+            let err = load(&resolver, None, path).unwrap_err();
+            assert!(matches!(*err, EvalAltResult::ErrorModuleNotFound(..)), "{path}: {err}");
+        }
+    }
+
+    // Grain files
+    #[cfg(feature = "grain")]
+    {
+        let ast = engine.compile("export const ANSWER = 1;").unwrap();
+        let bytes = rhai::grain::Compiler::new().compile(&ast).write().unwrap();
+        std::fs::write(temp_dir.join("grain.rgrn"), &bytes).unwrap();
+        std::fs::write(base_dir.join("sub").join("grain.rgrn"), &bytes).unwrap();
+
+        assert_eq!(load(&resolver, None, "sub/grain").unwrap(), 1);
+        assert!(resolver.resolve_ast(&engine, None, "sub/grain", Position::NONE).is_none());
+
+        for path in ["../grain", "../grain.rgrn"] {
+            let err = load(&resolver, None, path).unwrap_err();
+            assert!(matches!(*err, EvalAltResult::ErrorModuleNotFound(..)), "{path}: {err}");
+        }
+
+        // Same result as for a file that does not exist
+        let err = resolver.resolve_ast(&engine, None, "../grain", Position::NONE).unwrap().unwrap_err();
+        assert!(matches!(*err, EvalAltResult::ErrorModuleNotFound(..)), "{err}");
+
+        // A link to a Grain file outside does not hide the script file
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(temp_dir.join("grain.rgrn"), base_dir.join("inside.rgrn")).unwrap();
+            assert_eq!(load(&resolver, None, "inside").unwrap(), 42);
+        }
+    }
+
+    // Without a base path, relative paths follow the loading script
+    let source = base_dir.join("main.rhai");
+    let source = source.to_str();
+
+    let mut resolver = FileModuleResolver::new();
+    assert_eq!(load(&resolver, source, "sub/inside").unwrap(), 42);
+
+    resolver.restrict_to_base_path(true);
+    let err = load(&resolver, source, "sub/inside").unwrap_err();
+    assert!(matches!(*err, EvalAltResult::ErrorModuleNotFound(..)), "{err}");
+
+    // Clean up
+    let _ = std::fs::remove_dir_all(temp_dir);
+}
+
+#[test]
 #[cfg(feature = "grain")]
 #[cfg(not(feature = "no_function"))]
 fn test_module_grain_vm_export_and_import() {

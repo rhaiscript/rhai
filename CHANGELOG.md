@@ -67,6 +67,7 @@ New features
 ------------
 
 * _Experimental_ custom syntax generator `rhai-syntax-gen` in `bin` to generate a custom syntax implementation from an EBNF grammar ([`#1254`](https://github.com/rhaiscript/rhai/pull/1254)).
+* New `FileModuleResolver::restrict_to_base_path` option (off by default) to refuse modules outside the base path, whether via `..`, an absolute path or a symbolic link. They are reported as not found.
 
 Enhancements
 ------------

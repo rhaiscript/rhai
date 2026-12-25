@@ -11,7 +11,7 @@ use crate::{
 use std::{
     collections::BTreeMap,
     io::Error as IoError,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 #[cfg(not(feature = "no_ast"))]
@@ -36,6 +36,14 @@ pub const RHAI_GRAIN_EXTENSION: &str = "rgrn";
 /// script are available, evan `private` ones.  In other words, functions defined in a module script
 /// can always cross-call each other.
 ///
+/// ## Base Path
+///
+/// By default, the base path is only where relative paths start. A script can still load script
+/// files outside of it via `..`, an absolute path or a symbolic link.
+///
+/// Use [`restrict_to_base_path`][FileModuleResolver::restrict_to_base_path] to prevent this when
+/// running untrusted scripts.
+///
 /// # Example
 ///
 /// ```
@@ -54,6 +62,8 @@ pub const RHAI_GRAIN_EXTENSION: &str = "rgrn";
 pub struct FileModuleResolver {
     /// Base path of the directory holding script files.
     base_path: Option<PathBuf>,
+    /// Refuse script files outside the base path?
+    restricted_to_base_path: bool,
     /// File extension of script files, default `.rhai`.
     extension: Identifier,
     /// Is the cache enabled?
@@ -158,6 +168,7 @@ impl FileModuleResolver {
     pub fn new_with_extension(extension: impl Into<Identifier>) -> Self {
         Self {
             base_path: None,
+            restricted_to_base_path: false,
             extension: extension.into(),
             cache_enabled: true,
             cache: BTreeMap::new().into(),
@@ -188,6 +199,7 @@ impl FileModuleResolver {
     ) -> Self {
         Self {
             base_path: Some(path.into()),
+            restricted_to_base_path: false,
             extension: extension.into(),
             cache_enabled: true,
             cache: BTreeMap::new().into(),
@@ -206,6 +218,34 @@ impl FileModuleResolver {
     pub fn set_base_path(&mut self, path: impl Into<PathBuf>) -> &mut Self {
         self.base_path = Some(path.into());
         self
+    }
+
+    /// Restrict/unrestrict script files to the base path. Default is unrestricted.
+    ///
+    /// When restricted, a module is reported as not found if:
+    ///
+    /// * its path is absolute or contains `..`,
+    /// * its file is outside the base path after following all symbolic links, or
+    /// * no base path is set, or it is empty (use `.` for the current directory).
+    ///
+    /// The file system is accessed for this check each time a module is resolved, even when the
+    /// module is already cached. Where [`std::fs::canonicalize`] is not supported (e.g. WASI before
+    /// Rust 1.94), no module can be loaded when restricted.
+    ///
+    /// # WARNING
+    ///
+    /// The check is done before the file is opened. It does not protect against another process that
+    /// changes files or symbolic links under the base path in between.
+    #[inline(always)]
+    pub fn restrict_to_base_path(&mut self, restrict: bool) -> &mut Self {
+        self.restricted_to_base_path = restrict;
+        self
+    }
+    /// Are script files restricted to the base path?
+    #[inline(always)]
+    #[must_use]
+    pub const fn is_restricted_to_base_path(&self) -> bool {
+        self.restricted_to_base_path
     }
 
     /// Get the script file extension.
@@ -321,6 +361,32 @@ impl FileModuleResolver {
         file_path
     }
 
+    /// Can the file at `file_path`, constructed from the module `path`, be loaded?
+    ///
+    /// When restricted to the base path, this is also `false` if the file does not exist.
+    fn is_path_allowed(&self, path: &str, file_path: &Path) -> bool {
+        if !self.restricted_to_base_path {
+            return true;
+        }
+
+        let Some(ref base_path) = self.base_path else {
+            return false;
+        };
+
+        // Check the path itself first, to stay away from the file system outside the base path
+        if !Path::new(path)
+            .components()
+            .all(|c| matches!(c, Component::CurDir | Component::Normal(..)))
+        {
+            return false;
+        }
+
+        match (base_path.canonicalize(), file_path.canonicalize()) {
+            (Ok(base_path), Ok(file_path)) => file_path.starts_with(base_path),
+            _ => false,
+        }
+    }
+
     /// Resolve a module based on a path.
     fn impl_resolve(
         &self,
@@ -350,10 +416,16 @@ impl FileModuleResolver {
             let mut grain_path = _file_path.clone();
             grain_path.set_extension(RHAI_GRAIN_EXTENSION);
 
-            if cfg!(feature = "no_ast") || grain_path.is_file() {
+            if cfg!(feature = "no_ast")
+                || (self.is_path_allowed(path, &grain_path) && grain_path.is_file())
+            {
                 is_grain_file = true;
                 _file_path = grain_path;
             }
+        }
+
+        if !self.is_path_allowed(path, &_file_path) {
+            return Err(Box::new(ERR::ErrorModuleNotFound(path.to_string(), pos)));
         }
 
         // Serve from cache?
@@ -484,12 +556,16 @@ impl ModuleResolver for FileModuleResolver {
         let file_path = self.get_file_path(path, source_path.map(Path::new));
 
         #[cfg(feature = "grain")]
-        if !file_path.is_file() {
+        if !self.is_path_allowed(path, &file_path) || !file_path.is_file() {
             let mut grain_path = file_path.clone();
             grain_path.set_extension(RHAI_GRAIN_EXTENSION);
-            if grain_path.is_file() {
+            if self.is_path_allowed(path, &grain_path) && grain_path.is_file() {
                 return None;
             }
+        }
+
+        if !self.is_path_allowed(path, &file_path) {
+            return Some(Err(ERR::ErrorModuleNotFound(path.to_string(), pos).into()));
         }
 
         // Load the script file and compile it
