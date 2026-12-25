@@ -331,7 +331,10 @@ fn put_custom_syntax(out: &mut Vec<u8>, custom_syntax: &[CustomSyntaxSite]) {
     for site in custom_syntax {
         put_uvarint(out, u64::from(site.key));
         put_uvarint(out, u64::from(site.state));
-        put_uvarint(out, site.inputs.len() as u64);
+        // The input count occupies the lower 32 bits and loop stack surplus
+        // occupies the upper 32 bits (zero means no loop trap).
+        let surplus = site.on_loop_flow.map_or(0, |surplus| surplus + 1);
+        put_uvarint(out, site.inputs.len() as u64 | u64::from(surplus) << 32);
         for (chunk, literal) in &site.inputs {
             put_chunk(out, chunk);
             put_uvarint(out, u64::from(literal.unwrap_or(u32::MAX)));
@@ -506,4 +509,46 @@ fn put_range(out: &mut Vec<u8>, start: INT, end: INT) {
     put_ivarint(out, i64::from(start));
     #[allow(clippy::useless_conversion)]
     put_ivarint(out, i64::from(end));
+}
+
+#[cfg(all(test, not(feature = "no_ast"), not(feature = "no_custom_syntax")))]
+mod tests {
+    use super::*;
+    use crate::grain::Compiler;
+
+    #[test]
+    fn custom_syntax_without_loop_control_uses_legacy_site_encoding() {
+        let mut engine = crate::Engine::new();
+        engine
+            .register_custom_syntax(["exec", "$block$"], false, |context, inputs| {
+                context.eval_expression_tree(&inputs[0])
+            })
+            .unwrap();
+        engine
+            .register_custom_syntax(["ping"], false, |_, _| Ok(Dynamic::UNIT))
+            .unwrap();
+        let ast = engine
+            .compile("for i in 0..2 { ping; 1 + exec { exec { i } }; }")
+            .unwrap();
+        let program = Compiler::new().compile(&ast);
+        assert_eq!(program.residual_count(), 0);
+
+        let mut encoded = Vec::new();
+        put_custom_syntax(&mut encoded, program.custom_syntax());
+
+        // The old format stores only the input count at this position.
+        let mut legacy = Vec::new();
+        put_uvarint(&mut legacy, program.custom_syntax().len() as u64);
+        for site in program.custom_syntax() {
+            put_uvarint(&mut legacy, u64::from(site.key));
+            put_uvarint(&mut legacy, u64::from(site.state));
+            put_uvarint(&mut legacy, site.inputs.len() as u64);
+            for (chunk, literal) in &site.inputs {
+                put_chunk(&mut legacy, chunk);
+                put_uvarint(&mut legacy, u64::from(literal.unwrap_or(u32::MAX)));
+            }
+        }
+        assert_eq!(encoded, legacy);
+        Program::read(&program.write().unwrap()).unwrap();
+    }
 }

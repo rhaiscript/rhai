@@ -16,16 +16,32 @@ pub struct CustomSyntaxSite {
     /// Each `$expr$`/`$block$` input, in source order.
     /// Tuple is `(chunk, literal)`.
     pub inputs: Vec<(Chunk, Option<u32>)>,
+    /// Stack surplus for the trap stub when running the site fails with a
+    /// `break` or `continue` pseudo-error (see
+    /// [`Op::BreakFlow`](crate::grain::bytecode::Op::BreakFlow)). The VM jumps
+    /// to the stub placed immediately after the site and its normal-path jump.
+    ///
+    /// `None` when no loop in the same frame encloses the site or no input
+    /// contains explicit loop control, in which case the pseudo-error
+    /// propagates unchanged.
+    pub on_loop_flow: Option<u32>,
 }
 
 impl CustomSyntaxSite {
     /// Dump the disassembly of the operation.
     #[cfg(feature = "internals")]
     pub fn disassemble(&self, program: &crate::grain::Program) -> String {
-        format!(
-            "{} [{} input(s)]",
-            program.name(self.key).unwrap_or("?"),
-            self.inputs.len(),
-        )
+        match self.on_loop_flow {
+            Some(target) => format!(
+                "{} [{} input(s)] loop_stack_surplus={target}",
+                program.name(self.key).unwrap_or("?"),
+                self.inputs.len(),
+            ),
+            None => format!(
+                "{} [{} input(s)]",
+                program.name(self.key).unwrap_or("?"),
+                self.inputs.len(),
+            ),
+        }
     }
 }
