@@ -171,6 +171,10 @@ impl<'de> Deserializer<'de> for DynamicDeserializer<'de> {
             Union::Variant(ref value, ..) if value.is::<u32>() => self.deserialize_u32(visitor),
             Union::Variant(ref value, ..) if value.is::<u64>() => self.deserialize_u64(visitor),
             Union::Variant(ref value, ..) if value.is::<u128>() => self.deserialize_u128(visitor),
+            #[cfg(not(feature = "no_float"))]
+            Union::Variant(ref value, ..) if value.is::<f32>() => self.deserialize_f32(visitor),
+            #[cfg(not(feature = "no_float"))]
+            Union::Variant(ref value, ..) if value.is::<f64>() => self.deserialize_f64(visitor),
 
             Union::Variant(..) => self.type_error(),
 
@@ -228,8 +232,7 @@ impl<'de> Deserializer<'de> for DynamicDeserializer<'de> {
     fn deserialize_i128<V: Visitor<'de>>(self, visitor: V) -> RhaiResultOf<V::Value> {
         match self.0.as_int() {
             Ok(v) => Self::deserialize_int(v, visitor),
-            _ if cfg!(not(feature = "only_i32")) => self.type_error(),
-            _ => self
+            Err(_) => self
                 .0
                 .downcast_ref::<i128>()
                 .map_or_else(|| self.type_error(), |&x| visitor.visit_i128(x)),
@@ -288,50 +291,56 @@ impl<'de> Deserializer<'de> for DynamicDeserializer<'de> {
 
     fn deserialize_f32<V: Visitor<'de>>(self, _visitor: V) -> RhaiResultOf<V::Value> {
         #[cfg(not(feature = "no_float"))]
-        return self
-            .0
-            .downcast_ref::<f32>()
-            .map_or_else(|| self.type_error(), |&x| _visitor.visit_f32(x));
-
-        #[allow(unreachable_code)]
         {
-            #[cfg(feature = "decimal")]
-            {
-                use rust_decimal::prelude::ToPrimitive;
-
-                return self
-                    .0
-                    .downcast_ref::<rust_decimal::Decimal>()
-                    .and_then(|&x| x.to_f32())
-                    .map_or_else(|| self.type_error(), |v| _visitor.visit_f32(v));
+            if let Some(&x) = self.0.downcast_ref::<f32>() {
+                return _visitor.visit_f32(x);
             }
-
-            self.type_error_str("f32")
+            if let Some(&x) = self.0.downcast_ref::<f64>() {
+                return _visitor.visit_f32(x as f32);
+            }
         }
+
+        #[cfg(feature = "decimal")]
+        {
+            use rust_decimal::prelude::ToPrimitive;
+
+            if let Some(x) = self
+                .0
+                .downcast_ref::<rust_decimal::Decimal>()
+                .and_then(ToPrimitive::to_f32)
+            {
+                return _visitor.visit_f32(x);
+            }
+        }
+
+        self.type_error()
     }
 
     fn deserialize_f64<V: Visitor<'de>>(self, _visitor: V) -> RhaiResultOf<V::Value> {
         #[cfg(not(feature = "no_float"))]
-        return self
-            .0
-            .downcast_ref::<f64>()
-            .map_or_else(|| self.type_error(), |&x| _visitor.visit_f64(x));
-
-        #[allow(unreachable_code)]
         {
-            #[cfg(feature = "decimal")]
-            {
-                use rust_decimal::prelude::ToPrimitive;
-
-                return self
-                    .0
-                    .downcast_ref::<rust_decimal::Decimal>()
-                    .and_then(|&x| x.to_f64())
-                    .map_or_else(|| self.type_error(), |v| _visitor.visit_f64(v));
+            if let Some(&x) = self.0.downcast_ref::<f64>() {
+                return _visitor.visit_f64(x);
             }
-
-            self.type_error_str("f64")
+            if let Some(&x) = self.0.downcast_ref::<f32>() {
+                return _visitor.visit_f64(f64::from(x));
+            }
         }
+
+        #[cfg(feature = "decimal")]
+        {
+            use rust_decimal::prelude::ToPrimitive;
+
+            if let Some(x) = self
+                .0
+                .downcast_ref::<rust_decimal::Decimal>()
+                .and_then(ToPrimitive::to_f64)
+            {
+                return _visitor.visit_f64(x);
+            }
+        }
+
+        self.type_error()
     }
 
     fn deserialize_char<V: Visitor<'de>>(self, visitor: V) -> RhaiResultOf<V::Value> {

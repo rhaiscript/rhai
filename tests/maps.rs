@@ -544,6 +544,26 @@ fn test_map_to_json_strings() {
 }
 
 #[test]
+#[cfg(not(feature = "no_float"))]
+#[cfg(not(feature = "no_ast"))]
+fn test_map_to_json_non_finite_floats() {
+    let engine = Engine::new();
+
+    assert_eq!(engine.eval::<String>("#{a: 1.0 / 0.0}.to_json()").unwrap(), r#"{"a":null}"#);
+    assert_eq!(engine.eval::<String>("#{a: -1.0 / 0.0}.to_json()").unwrap(), r#"{"a":null}"#);
+    assert_eq!(engine.eval::<String>("#{a: 0.0 / 0.0}.to_json()").unwrap(), r#"{"a":null}"#);
+    #[cfg(not(feature = "no_index"))]
+    assert_eq!(engine.eval::<String>("#{a: [1.0 / 0.0, 0.5, 0.0 / 0.0], b: #{c: -1.0 / 0.0}}.to_json()").unwrap(), r#"{"a":[null,0.5,null],"b":{"c":null}}"#);
+
+    let mut map = Map::new();
+    map.insert("a".into(), rhai::FLOAT::INFINITY.into());
+    map.insert("b".into(), rhai::FLOAT::NAN.into());
+    let json = rhai::format_map_as_json(&map);
+    assert_eq!(json, r#"{"a":null,"b":null}"#);
+    assert!(engine.parse_json(&json, true).unwrap()["a"].is_unit());
+}
+
+#[test]
 fn test_map_to_json_chars() {
     let engine = Engine::new();
 

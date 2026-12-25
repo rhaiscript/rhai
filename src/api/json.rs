@@ -263,6 +263,8 @@ fn format_dynamic_as_json(
                 _ => *result += "null",
             }
         }
+        #[cfg(not(feature = "no_float"))]
+        Union::Float(ref f, _, _) if !f.is_finite() => *result += "null",
         _ => write!(result, "{value:?}").unwrap(),
     }
 }
