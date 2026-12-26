@@ -2,7 +2,7 @@
 //!
 //! The pipeline has three parts:
 //!
-//! 1. Normalize the grammar and encode each bounded repeat as an ordinary
+//! 1. Normalize the grammar and encode each repeat as an ordinary
 //!    Ungrammar node reference with bounds in a side table. Ungrammar parses
 //!    the resulting source without needing to know about repeat syntax.
 //! 2. Lower the parsed rules to a graph and check each starting keyword for
@@ -15,7 +15,8 @@ mod graph;
 
 const MAX_NORMALIZED_GRAMMAR_BYTES: usize = 4 * 1024 * 1024;
 const MAX_NESTED_REPETITIONS: usize = 128;
-type Repetitions = std::collections::BTreeMap<String, (usize, usize)>;
+
+type Repetitions = std::collections::BTreeMap<String, (usize, Option<usize>)>;
 
 /// Generated source and registration metadata.
 #[derive(Debug, Clone)]
@@ -93,10 +94,9 @@ fn rust_identifier(name: &str) -> String {
     }
 }
 
-// Ungrammar has no bounded-repeat syntax. Substitute a fresh node reference
-// for each `unit{min,max}`, append its `Name = unit` definition, and record
-// the bounds separately. An outer repeat can reference an inner synthetic
-// node without copying its body. The graph builder inlines these nodes with
+// Normalize repeat operators to fresh node references, append each unit's
+// definition, and record its bounds separately. An outer repeat can reference
+// an inner synthetic node without copying its body. The graph builder lowers these nodes with
 // their recorded bounds instead of exposing them as registrations.
 fn expand_bounded_repetitions(source: &str) -> Result<(String, Repetitions), String> {
     let mut output = String::new();
@@ -111,20 +111,35 @@ fn expand_bounded_repetitions(source: &str) -> Result<(String, Repetitions), Str
     while let Some(open) = find_repeat_open(rest) {
         ensure_normalized_size(output.len(), open)?;
         output.push_str(&rest[..open]);
-        let Some(close) = rest[open..].find('}') else {
-            return Err("malformed bounded repetition: missing `}`".to_string());
-        };
-        let close = open + close;
-        let bounds = rest[open + 1..close].trim();
-        let (minimum, maximum) = if let Some((min, max)) = bounds.split_once(',') {
-            (parse_bound(min, "minimum")?, parse_bound(max, "maximum")?)
+        let (close, minimum, maximum) = if rest.as_bytes()[open] == b'{' {
+            let close = open
+                + rest[open..]
+                    .find('}')
+                    .ok_or("malformed bounded repetition: missing `}`")?;
+            let bounds = rest[open + 1..close].trim();
+            let (minimum, maximum) = if let Some((min, max)) = bounds.split_once(',') {
+                (
+                    parse_bound(min, "minimum")?,
+                    if max.trim().is_empty() {
+                        None
+                    } else {
+                        Some(parse_bound(max, "maximum")?)
+                    },
+                )
+            } else {
+                let value = parse_bound(bounds, "bound")?;
+                (value, Some(value))
+            };
+            (close, minimum, maximum)
         } else {
-            let value = parse_bound(bounds, "bound")?;
-            (value, value)
+            // Normalize both postfix operators through the same repeat-node
+            // path as braces, so nesting, naming, and validation stay shared.
+            (open, usize::from(rest.as_bytes()[open] == b'+'), None)
         };
-        if minimum > maximum {
+        if maximum.map_or(false, |max| minimum > max) {
             return Err(format!(
-                "malformed bounded repetition: minimum {minimum} exceeds maximum {maximum}"
+                "malformed bounded repetition: minimum {minimum} exceeds maximum {}",
+                maximum.unwrap()
             ));
         }
         let unit_start = find_repeat_unit_start(&output, rest, open);
@@ -132,7 +147,7 @@ fn expand_bounded_repetitions(source: &str) -> Result<(String, Repetitions), Str
         output.truncate(unit_start);
         let remainder = &rest[close + 1..];
 
-        if maximum > 0 {
+        if maximum != Some(0) {
             let depth = unit
                 .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
                 .filter_map(|name| depths.get(name))
@@ -142,7 +157,7 @@ fn expand_bounded_repetitions(source: &str) -> Result<(String, Repetitions), Str
                 + 1;
             if depth > MAX_NESTED_REPETITIONS {
                 return Err(format!(
-                    "bounded repetitions cannot be nested more than {MAX_NESTED_REPETITIONS} levels"
+                    "repetitions cannot be nested more than {MAX_NESTED_REPETITIONS} levels"
                 ));
             }
             // Ungrammar node names do not accept digits. Use a letter suffix
@@ -222,7 +237,7 @@ fn find_repeat_open(source: &str) -> Option<usize> {
         } else if ch == '/' && chars.peek().map_or(false, |(_, next)| *next == '/') {
             chars.next();
             comment = true;
-        } else if ch == '{' {
+        } else if matches!(ch, '{' | '*' | '+') {
             return Some(index);
         }
     }
@@ -411,8 +426,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unbounded_repetition_and_unknown_marker() {
-        let error = generate("Query = 'find' '$expr$'*").unwrap_err();
+    fn rejects_nullable_unbounded_repetition_and_unknown_marker() {
+        let error = generate("Query = 'find' ('a'?)*").unwrap_err();
         assert!(error.contains("unbounded"));
 
         let error = generate("Query = 'find' '$float$'").unwrap_err();
@@ -460,7 +475,7 @@ mod tests {
 
         let error = generate("Query = 'find' ('$float$'){1,2}").unwrap_err();
         assert!(error.contains("unsupported Rhai marker"), "{error}");
-        let error = generate("Query = 'find' ('a'*){1,2}").unwrap_err();
+        let error = generate("Query = 'find' (('a'?)* ){1,2}").unwrap_err();
         assert!(error.contains("unbounded"), "{error}");
     }
 
@@ -479,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn graph_size_tracks_repetition_bound_not_path_count() {
+    fn repeated_bodies_are_shared_independently_of_the_bound() {
         let generate = |n| {
             let source = format!("Query = 'find' ('a' | 'b'){{1,{n}}}");
             let (normalized, repetitions) = expand_bounded_repetitions(&source).unwrap();
@@ -489,16 +504,39 @@ mod tests {
         };
         let small = generate(13);
         let large = generate(64);
-        // Most of this is the fixed embedded runtime; the difference below
-        // is what scales with the repetition bound.
-        assert!(large.len() < 40_000, "{}", large.len());
-        assert!(large.len() - small.len() < 12_000);
+        let tokens = |source: &str| {
+            source
+                .lines()
+                .filter(|line| line.starts_with("Token {"))
+                .count()
+        };
+        assert_eq!(tokens(&small), 3);
+        assert_eq!(tokens(&large), 3);
+        assert_eq!(
+            large
+                .lines()
+                .filter(|line| line.starts_with("RepeatStart {"))
+                .count(),
+            1
+        );
+        // Only choice names and bound digits grow, not copies of the body.
+        assert!(large.len() - small.len() < 1_000);
+    }
+
+    #[test]
+    fn fixed_sequences_omit_graph_parsing_support() {
+        let source = generate("Query = 'find' group:('(' value:'$expr$' ')')")
+            .unwrap()
+            .source;
+        assert!(!source.contains("struct Cursor"));
+        assert!(!source.contains("const GRAPH:"));
+        assert!(source.len() < 16_000, "{}", source.len());
     }
 
     #[test]
     fn graph_and_lookahead_limits_report_errors() {
         let error = generate("Query = 'find' (('a'{64}){64}){64}").unwrap_err();
-        assert!(error.contains("node syntax graph limit"), "{error}");
+        assert!(error.contains("lookahead analysis limit"), "{error}");
         let error = generate("Query = 'find' ('a' | 'b'){0,20} 'a' ('a' | 'b'){20}").unwrap_err();
         assert!(error.contains("lookahead analysis limit"), "{error}");
     }
@@ -510,7 +548,7 @@ mod tests {
 
         for bounds in [format!("{}", usize::MAX), format!("0,{}", usize::MAX)] {
             let error = generate(&format!("Query = 'find' 'a'{{{bounds}}}")).unwrap_err();
-            assert!(error.contains("node syntax graph limit"), "{error}");
+            assert!(error.contains("lookahead analysis limit"), "{error}");
         }
 
         let error = generate("Query = 'find' 'a'{16385}").unwrap_err();
@@ -525,12 +563,48 @@ mod tests {
             .parse()
             .unwrap();
         let repetitions = [
-            ("Outer".into(), (usize::MAX, usize::MAX)),
-            ("Inner".into(), (0, 0)),
+            ("Outer".into(), (usize::MAX, Some(usize::MAX))),
+            ("Inner".into(), (0, Some(0))),
         ]
         .into_iter()
         .collect();
         graph::Graph::compile(&grammar, &repetitions).unwrap();
+    }
+
+    #[test]
+    fn unbounded_repetitions_validate_cycles_without_expansion() {
+        for source in [
+            "Query = 'find' 'a'* 'done'",
+            "Query = 'find' 'a'+ 'done'",
+            "Query = 'find' 'a'{2,} 'done'",
+            "Query = 'find' ('begin' 'a'+ 'end')+ 'done'",
+            "Query = 'find' 'a'* 'a' 'done'",
+        ] {
+            assert!(generate(source).is_ok(), "{source}");
+        }
+        for source in [
+            "Query = 'find' ('a'?)*",
+            "Query = 'find' ('a'*)+",
+            "Query = 'find' ('a'{0,3}){1,}",
+            "Query = 'find' Empty*\nEmpty = 'a'?",
+        ] {
+            let error = generate(source).unwrap_err();
+            assert!(
+                error.contains("unbounded repetition body can match empty input"),
+                "{source}: {error}"
+            );
+        }
+        for source in [
+            "Query = 'find' 'a'* 'a'* 'done'",
+            "Query = 'find' 'a'+ | 'find' 'a'+",
+            "Query = 'find' ('a'+){2} 'done'",
+        ] {
+            let error = generate(source).unwrap_err();
+            assert!(error.contains("duplicate pattern"), "{source}: {error}");
+        }
+        for source in ["Query = 'find' 'a'{,3}", "Query = 'find' 'a'{}"] {
+            assert!(generate(source).is_err(), "{source}");
+        }
     }
 
     #[test]

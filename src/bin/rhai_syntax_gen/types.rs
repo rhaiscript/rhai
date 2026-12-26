@@ -44,13 +44,13 @@ pub fn raw_until(
     }
 }
 
-/// A choice made by an alternative or bounded repetition in a generated syntax.
+/// A choice made by an alternative or repetition in a generated syntax.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyntaxBranch {
     /// The Ungrammar label for the choice, or the rule name if it is unlabeled.
     pub label: &'static str,
-    /// `alt_N` for a choice by index, or `main` for a match with no choices.
-    pub choice: &'static str,
+    /// A zero-based choice index, or `None` for a match with no choices.
+    pub choice: Option<usize>,
 }
 
 /// Named captures and branch choices reconstructed for one matched syntax.
@@ -62,7 +62,7 @@ pub struct SyntaxBranch {
 pub struct SyntaxCaptures<'a> {
     /// The last entry in `branches`, or `None` if constructed with no branches.
     pub branch: Option<SyntaxBranch>,
-    /// Choices in grammar order, or a single `main` entry for a match with no choices.
+    /// Choices in grammar order, or a single `None` choice for a match with no choices.
     pub branches: &'a [SyntaxBranch],
     /// Named captures in match order, with inner captures before enclosing ones.
     pub captures: &'a [SyntaxNamedCapture<'a>],

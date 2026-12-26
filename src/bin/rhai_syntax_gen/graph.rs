@@ -1,4 +1,4 @@
-//! Compile an Ungrammar rule tree into an acyclic nondeterministic automaton.
+//! Compile an Ungrammar rule tree into a non-deterministic automaton.
 //!
 //! Each graph node is either a token (literal or Rhai marker), a stop, or an
 //! instruction that advances without consuming a token (an epsilon edge).
@@ -10,7 +10,8 @@
 //! The validator explores reachable sets of positions for each starting
 //! keyword. This is a bounded subset construction used only to check the
 //! graph, not to emit a separate parser state for every set or every path.
-//! The generated parser walks the original graph directly.
+//! Validation and emission share repeat bodies. Validation saturates unbounded
+//! counters at their minimum, giving them a finite set of future behaviors.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,23 +24,40 @@ const MAX_ANALYSIS_STEPS: usize = 1_000_000;
 
 include!("instructions.rs");
 
-// Each pair is a token or accept instruction and the number of paths reaching
-// it on the same input prefix (1 or 2, where 2 means "ambiguous if accepted").
-// Descending instruction order makes frontiers canonical for `seen`.
-type Frontier = Vec<(usize, u8)>;
+// A state is (instruction, active repeats), with repeat entries (start, count)
+// in outer-to-inner order. Bounded counters are exact; unbounded counters are
+// saturated at their minimum. Captures/branch labels are not part of identity:
+// ambiguity is about accepted token paths, even if their metadata differs.
+type State = (usize, Vec<(usize, usize)>);
 
+// Each entry also counts routes reaching that state on the same consumed
+// prefix. One is unique; two means "ambiguous if any suffix accepts". Counts
+// greater than two convey no additional information and are saturated.
+type Frontier = Vec<(State, u8)>;
+
+/// Registration metadata grouped by a starting literal token.
 pub(super) struct Keyword {
+    /// Literal token that Rhai uses as the custom-syntax registration key.
     text: String,
+    /// Rule indices whose first literal token is `text`.
     owners: Vec<usize>,
 }
 
+/// Compiled grammar graph, token table, and fixed-sequence specializations.
 #[derive(Default)]
 pub(super) struct Graph {
+    /// Lowered grammar instructions. Repeat bodies are shared and may loop.
     nodes: Vec<Instruction<String, Vec<usize>>>,
+    /// Unique literal and marker strings referenced by `nodes`.
     tokens: Vec<String>,
+    /// Reverse lookup used to reuse token-table entries while lowering.
     token_ids: BTreeMap<String, usize>,
+    /// Entry instruction for each generated rule, in handler-index order.
     roots: Vec<usize>,
+    /// Whether a node can reach a raw-text instruction.
     raw_nodes: Vec<bool>,
+    /// Precomputed parser and capture records for eligible fixed sequences.
+    sequences: Vec<Option<(Vec<String>, String)>>,
 }
 
 impl Graph {
@@ -70,7 +88,7 @@ impl Graph {
             // An accept instruction carries the handler index, so a combined
             // registration dispatches to the rule that actually matched.
             let owner = rules.len();
-            let end = graph.push(Instruction::Accept(owner))?;
+            let end = graph.push(Instruction::Accept { owner })?;
             let root = graph
                 .lower(
                     grammar,
@@ -84,10 +102,13 @@ impl Graph {
                 .map_err(|error| format!("rule `{}`: {error}", data.name))?;
             graph.roots.push(root);
             let raw = graph.raw_nodes[root];
-            let first = graph.closure([(root, 1)], &mut budget)?;
+            // A keyword can itself be inside a repeat. Carry its counter
+            // stack into the successor seeds; Rhai consumes the keyword before
+            // calling the generated parser, but the grammar still contains it.
+            let first = graph.closure([((root, Vec::new()), 1)], &mut budget)?;
             let mut first_tokens = BTreeSet::new();
             for (position, count) in first {
-                let Instruction::Token(token, next) = graph.nodes[position] else {
+                let Instruction::Token { token, next } = graph.nodes[position.0] else {
                     return Err(format!(
                         "rule `{}` has an empty custom-syntax variant",
                         data.name
@@ -103,7 +124,7 @@ impl Graph {
                 if first_tokens.insert(token) {
                     owners.push(owner);
                 }
-                seeds.push((next, count));
+                seeds.push(((next, position.1), count));
             }
             rules.push(GeneratedRule {
                 name: data.name.clone(),
@@ -143,6 +164,13 @@ impl Graph {
                 })
             })
             .collect::<Result<_, String>>()?;
+        // Validation is shared by both execution paths. Only afterward may a
+        // fixed rule bypass the graph with static token/capture tables.
+        graph.sequences = graph
+            .roots
+            .iter()
+            .map(|&root| graph.sequence(root))
+            .collect();
         Ok((graph, rules, keywords))
     }
 
@@ -153,8 +181,11 @@ impl Graph {
                 "grammar exceeds the {MAX_GRAPH_NODES}-node syntax graph limit"
             ));
         }
+        // Lowering ordinary edges backwards makes their children's raw flags
+        // available here. Repeat back-edges are the exception: repeat() fills
+        // the reserved start node and its flag after lowering the shared body.
         let raw = match &instruction {
-            Instruction::Token(token, next) => {
+            Instruction::Token { token, next } => {
                 self.tokens[*token] == "$raw$" || self.raw_nodes[*next]
             }
             other => other.epsilon().map_or(false, |children| {
@@ -176,25 +207,23 @@ impl Graph {
                         .into(),
                 );
             }
-            match self.nodes[frontier[0].0] {
-                Instruction::Accept(_) => return Ok(()),
-                Instruction::Token(token, next) => {
+            match self.nodes[frontier[0].0 .0] {
+                Instruction::Accept { .. } => return Ok(()),
+                Instruction::Token { token, next } => {
                     let text = self.tokens[token].as_str();
                     if text == "$raw$" && previous_marker {
                         return Err("`$raw$` must follow a literal, not another marker".into());
                     }
                     previous_marker = marker(text);
-                    frontier = self.closure([(next, 1)], budget)?;
+                    frontier = self.closure([((next, frontier[0].0 .1.clone()), 1)], budget)?;
                 }
                 _ => unreachable!("closure contains only tokens and accepting nodes"),
             }
         }
     }
 
-    // Build backwards: `next` is the continuation after this rule, and the
-    // return value is its entry instruction. This gives alternatives a shared
-    // suffix and makes every edge point to a lower index, including repeat
-    // exits. No recursion through the graph is needed to walk epsilon edges.
+    // Build backwards from the shared continuation. Repeat bodies loop through
+    // a counter instruction rather than copying their continuation.
     fn lower(
         &mut self,
         grammar: &ungrammar::Grammar,
@@ -225,7 +254,7 @@ impl Graph {
                     self.tokens.push(text.clone());
                     index
                 });
-                self.push(Instruction::Token(token, next))
+                self.push(Instruction::Token { token, next })
             }
             Rule::Seq(children) => children.iter().rev().try_fold(next, |next, child| {
                 self.lower(grammar, repetitions, child, label, next, stack, depth)
@@ -235,37 +264,54 @@ impl Graph {
                 for (choice, child) in children.iter().enumerate() {
                     let entry =
                         self.lower(grammar, repetitions, child, label, next, stack, depth)?;
-                    entries.push(self.push(Instruction::Branch(
-                        label.into(),
-                        format!("alt_{choice}"),
-                        entry,
-                    ))?);
+                    entries.push(self.push(Instruction::Branch {
+                        label: label.into(),
+                        choice,
+                        next: entry,
+                    })?);
                 }
-                self.push(Instruction::Fork(entries))
+                self.push(Instruction::Fork { children: entries })
             }
             Rule::Opt(child) => {
                 let entry = self.lower(grammar, repetitions, child, label, next, stack, depth)?;
-                self.push(Instruction::Fork(vec![entry, next]))
+                self.push(Instruction::Fork {
+                    children: vec![entry, next],
+                })
             }
-            Rule::Rep(_) => {
-                Err("unbounded `*` repetition; use a bounded repeat such as `{1,3}`".into())
-            }
+            Rule::Rep(body) => self.repeat(
+                grammar,
+                repetitions,
+                body,
+                label,
+                0,
+                None,
+                next,
+                stack,
+                depth,
+            ),
             Rule::Labeled { label: name, rule } => {
                 // A label on a choice names a branch rather than capturing
-                // the consumed segments. Other labels delimit a capture.
+                // the consumed segments. Positive, variable-count repeats use
+                // that convention too. A zero-minimum repeat can capture an
+                // empty group, so its outer label remains a capture boundary.
                 let choice = match rule.as_ref() {
                     Rule::Alt(_) => true,
                     Rule::Node(node) => repetitions
                         .get(&grammar[*node].name)
-                        .map_or(false, |&(min, max)| min > 0 && min < max),
+                        .map_or(false, |&(min, max)| {
+                            min > 0 && max.map_or(true, |max| min < max)
+                        }),
                     _ => false,
                 };
                 if choice {
                     self.lower(grammar, repetitions, rule, name, next, stack, depth)
                 } else {
-                    let end = self.push(Instruction::Close(name.clone(), next))?;
+                    let end = self.push(Instruction::Close {
+                        name: name.clone(),
+                        next,
+                    })?;
                     let entry = self.lower(grammar, repetitions, rule, label, end, stack, depth)?;
-                    self.push(Instruction::Open(entry))
+                    self.push(Instruction::Open { next: entry })
                 }
             }
             Rule::Node(node) => {
@@ -278,54 +324,17 @@ impl Graph {
                 }
                 stack.push(*node);
                 let result = if let Some(&(min, max)) = repetitions.get(&data.name) {
-                    let first = min.max(1);
-                    let branch = max > first;
-                    let mut entry = next;
-                    // At each count, make one edge to the next occurrence and,
-                    // when allowed, one exit to the shared continuation. A
-                    // `{1,3}` has one required copy and two possible extra
-                    // copies, not separate chains of lengths 1, 2, and 3.
-                    for count in (0..=max).rev() {
-                        if count < max {
-                            let nodes_before = self.nodes.len();
-                            entry = self.lower(
-                                grammar,
-                                repetitions,
-                                &data.rule,
-                                label,
-                                entry,
-                                stack,
-                                depth,
-                            )?;
-                            // A fixed repetition of a no-op body has no graph
-                            // effect. Avoid an unbounded loop if lowering such
-                            // a body does not consume the graph-node budget.
-                            if min == max && self.nodes.len() == nodes_before {
-                                break;
-                            }
-                        }
-                        if count < min {
-                            continue;
-                        }
-                        // The count is only known at the exit; the decoder
-                        // reserves its place before any nested choices.
-                        let stop = if branch {
-                            let choice = (count > 0).then(|| format!("alt_{}", count - first));
-                            self.push(Instruction::RepeatEnd(label.into(), choice, next))?
-                        } else {
-                            next
-                        };
-                        entry = if count == max {
-                            stop
-                        } else {
-                            self.push(Instruction::Fork(vec![entry, stop]))?
-                        };
-                    }
-                    if branch {
-                        self.push(Instruction::RepeatStart(entry))
-                    } else {
-                        Ok(entry)
-                    }
+                    self.repeat(
+                        grammar,
+                        repetitions,
+                        &data.rule,
+                        label,
+                        min,
+                        max,
+                        next,
+                        stack,
+                        depth,
+                    )
                 } else {
                     self.lower(
                         grammar,
@@ -343,37 +352,190 @@ impl Graph {
         }
     }
 
-    fn closure(
-        &self,
-        seeds: impl IntoIterator<Item = (usize, u8)>,
-        budget: &mut Budget,
-    ) -> Result<Frontier, String> {
-        let mut pending = BTreeMap::new();
-        let mut frontier = Vec::new();
-        for (index, count) in seeds {
-            budget.step()?;
-            add_count(&mut pending, index, count);
+    fn repeat(
+        &mut self,
+        grammar: &ungrammar::Grammar,
+        repetitions: &Repetitions,
+        rule: &ungrammar::Rule,
+        label: &str,
+        min: usize,
+        max: Option<usize>,
+        next: usize,
+        stack: &mut Vec<ungrammar::Node>,
+        depth: usize,
+    ) -> Result<usize, String> {
+        if max == Some(0) {
+            return Ok(next);
         }
-        // Follow only epsilon edges until another token or the end of the
-        // rule. Descending order visits every predecessor before its target,
-        // so we can merge counts and process each instruction once here.
-        while let Some((index, count)) = pending.pop_last() {
-            budget.step()?;
-            match self.nodes[index].epsilon() {
-                Some(children) => {
-                    for &child in children {
-                        budget.step()?;
-                        add_count(&mut pending, child, count);
-                    }
-                }
-                None => frontier.push((index, count)),
-            }
+        // Reserve the start before lowering its body: the end must point back
+        // to this exact node. `body: next` is only a placeholder, never emitted
+        // or validated before it is replaced with the completed body entry.
+        let start = self.push(Instruction::RepeatStart {
+            label: label.into(),
+            min,
+            max,
+            body: next,
+            next,
+        })?;
+        let end = self.push(Instruction::RepeatEnd { start })?;
+        let body = self.lower(grammar, repetitions, rule, label, end, stack, depth)?;
+        // A fixed repeat of a no-op body has no graph effect. In particular,
+        // do not iterate a huge count just to rediscover the same empty path.
+        if body == end && max == Some(min) {
+            self.nodes.truncate(start);
+            self.raw_nodes.truncate(start);
+            return Ok(next);
         }
-        Ok(frontier)
+        // Any zero-consuming route through an unbounded body would allow
+        // infinitely many iterations on one input prefix. Reject before
+        // closure/ambiguity analysis, rather than relying on its work budget.
+        if max.is_none() && self.nullable(body, end)? {
+            return Err("unbounded repetition body can match empty input".into());
+        }
+        self.nodes[start] = Instruction::RepeatStart {
+            label: label.into(),
+            min,
+            max,
+            body,
+            next,
+        };
+        self.raw_nodes[start] = self.raw_nodes[body] || self.raw_nodes[next];
+        Ok(start)
     }
 
-    // Explore a frontier once per keyword. Different consumed prefixes can
-    // have the same frontier and path counts and therefore the same futures.
+    fn nullable(&self, body: usize, end: usize) -> Result<bool, String> {
+        let mut budget = Budget::default();
+        let mut pending = vec![(body, Vec::new())];
+        let mut visited = BTreeSet::new();
+        while let Some(state) = pending.pop() {
+            budget.step()?;
+            // The dedicated end is the target, not the whole rule's Accept.
+            // Token/marker instructions have no epsilon successors, so this
+            // walk proves that an iteration can finish without asking Rhai to
+            // consume anything. Capture boundaries and nested repeat controls
+            // are non-consuming edges too, not evidence of progress.
+            if state.0 == end {
+                return Ok(true);
+            }
+            if visited.insert(state.clone()) {
+                if let Some(children) = self.epsilon(state) {
+                    pending.extend(children);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn epsilon(&self, mut state: State) -> Option<Vec<State>> {
+        match &self.nodes[state.0] {
+            Instruction::RepeatStart {
+                min,
+                max,
+                body,
+                next,
+                ..
+            } => {
+                let mut children = Vec::new();
+                if *min == 0 {
+                    children.push((*next, state.1.clone()));
+                }
+                if *max != Some(0) {
+                    state.1.push((state.0, 0));
+                    children.push((*body, state.1));
+                }
+                Some(children)
+            }
+            Instruction::RepeatEnd { start } => {
+                let Instruction::RepeatStart {
+                    min,
+                    max,
+                    body,
+                    next,
+                    ..
+                } = self.nodes[*start]
+                else {
+                    unreachable!("repeat end points to its start");
+                };
+                // Every RepeatEnd was emitted by repeat() inside its matching
+                // start/body pair. Nested ends pop only their own stack entry.
+                let counter = state
+                    .1
+                    .last_mut()
+                    .expect("repeat end has an active counter");
+                debug_assert_eq!(counter.0, *start);
+                counter.1 = counter.1.saturating_add(1);
+                // This is validation, not handler metadata. Once an unbounded
+                // count reaches min, its body/exit choices never change.
+                // Saturation makes the reachable-state graph finite without
+                // imposing a runtime maximum or enumerating arbitrary counts.
+                if max.is_none() {
+                    counter.1 = counter.1.min(min);
+                }
+                let count = counter.1;
+                let mut children = Vec::new();
+                if count >= min {
+                    let mut exit = state.1.clone();
+                    exit.pop();
+                    children.push((next, exit));
+                }
+                if max.map_or(true, |max| count < max) {
+                    children.push((body, state.1));
+                }
+                Some(children)
+            }
+            node => node.epsilon().map(|children| {
+                children
+                    .iter()
+                    .map(|&child| (child, state.1.clone()))
+                    .collect()
+            }),
+        }
+    }
+
+    fn closure(
+        &self,
+        seeds: impl IntoIterator<Item = (State, u8)>,
+        budget: &mut Budget,
+    ) -> Result<Frontier, String> {
+        let mut counts = BTreeMap::new();
+        let mut pending = Vec::new();
+        let mut frontier = BTreeMap::new();
+        for (state, count) in seeds {
+            budget.step()?;
+            let delta = add_count(&mut counts, state.clone(), count);
+            if delta > 0 {
+                pending.push((state, delta));
+            }
+        }
+        // Repeat edges need not point backwards in instruction order, so an
+        // index-sorted pass is no longer topological. Use a worklist and
+        // propagate only newly discovered route counts. Propagating a state's
+        // total twice would falsely report ambiguity when paths merely join.
+        while let Some((state, count)) = pending.pop() {
+            budget.step()?;
+            match self.epsilon(state.clone()) {
+                Some(children) => {
+                    for child in children {
+                        budget.step()?;
+                        let delta = add_count(&mut counts, child.clone(), count);
+                        if delta > 0 {
+                            pending.push((child, delta));
+                        }
+                    }
+                }
+                None => {
+                    add_count(&mut frontier, state, count);
+                }
+            }
+        }
+        // BTreeMap order makes frontier identity canonical for validate()'s
+        // seen set, independently of worklist traversal order.
+        Ok(frontier.into_iter().collect())
+    }
+
+    // Explore each distinct frontier once per keyword. Prefixes with the same
+    // positions, counter stacks, and route counts have the same legal futures.
+    // Acceptance by two routes is invalid even when captures look identical.
     fn validate(&self, seeds: Frontier, budget: &mut Budget) -> Result<(), String> {
         let mut seen = BTreeSet::new();
         let mut pending = Vec::new();
@@ -392,14 +554,17 @@ impl Graph {
             // Multiple edges asking Rhai for the same token are compatible:
             // follow them together and defer the choice. Two routes accepting
             // *now* are ambiguous even if their captures would be identical.
-            for (index, count) in frontier {
-                match self.nodes[index] {
-                    Instruction::Token(token, next_index) => {
+            for (state, count) in frontier {
+                match self.nodes[state.0] {
+                    Instruction::Token {
+                        token,
+                        next: next_index,
+                    } => {
                         next.entry(self.tokens[token].as_str())
                             .or_default()
-                            .push((next_index, count));
+                            .push(((next_index, state.1), count));
                     }
-                    Instruction::Accept(_) => end_count += usize::from(count),
+                    Instruction::Accept { .. } => end_count += usize::from(count),
                     _ => unreachable!("epsilon closure contains only tokens and accepting nodes"),
                 }
             }
@@ -479,6 +644,94 @@ impl Graph {
         Ok(())
     }
 
+    fn sequence(&self, mut node: usize) -> Option<(Vec<String>, String)> {
+        // Execute only compile-time-fixed repetitions. Any choice, optional
+        // clause, variable repeat, or raw token sends the rule to the general
+        // parser instead. There is no speculative path selection here.
+        let (mut tokens, mut values, mut spans, mut groups) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut inputs = 0;
+        let mut repeats = Vec::<(usize, usize)>::new();
+        let owner = loop {
+            match &self.nodes[node] {
+                Instruction::Token { token, next } => {
+                    let text = &self.tokens[*token];
+                    if text == "$raw$" {
+                        return None;
+                    }
+                    // Token IDs change when compact lowering reorders the table.
+                    tokens.push(text.clone());
+                    let value = if marker(text) {
+                        inputs += 1;
+                        format!("input {}\n", inputs - 1)
+                    } else {
+                        format!("literal {}:{text}\n", text.len())
+                    };
+                    // Unnamed markers still advance inputs. Only values inside
+                    // a labeled group are retained, including nested labels.
+                    if !groups.is_empty() {
+                        values.push(value);
+                    }
+                    node = *next;
+                }
+                Instruction::Open { next } => {
+                    groups.push(values.len());
+                    node = *next;
+                }
+                Instruction::Close { name, next } => {
+                    spans.push(format!("span {name} {} {}\n", groups.pop()?, values.len()));
+                    node = *next;
+                }
+                Instruction::RepeatStart {
+                    min,
+                    max: Some(max),
+                    body,
+                    next,
+                    ..
+                } if min == max => {
+                    if *min == 0 {
+                        node = *next;
+                    } else {
+                        repeats.push((node, 0));
+                        node = *body;
+                    }
+                }
+                Instruction::RepeatEnd { start } => {
+                    let counter = repeats.last_mut()?;
+                    if counter.0 != *start {
+                        return None;
+                    }
+                    counter.1 += 1;
+                    let Instruction::RepeatStart {
+                        max: Some(max),
+                        body,
+                        next,
+                        ..
+                    } = self.nodes[*start]
+                    else {
+                        return None;
+                    };
+                    if counter.1 < max {
+                        node = body;
+                    } else {
+                        repeats.pop();
+                        node = next;
+                    }
+                }
+                Instruction::Accept { owner } => break owner,
+                _ => return None,
+            }
+        };
+        let mut records = format!(
+            "syntax {owner} {inputs} {} {} 0\n",
+            values.len(),
+            spans.len()
+        );
+        records.extend(values);
+        records.extend(spans);
+        Some((tokens, records))
+    }
+
     pub(super) fn render(
         &self,
         rules: &[GeneratedRule],
@@ -487,25 +740,48 @@ impl Graph {
     ) -> String {
         use std::fmt::Write;
         let mut output = format!("// Generated by rhai-syntax-gen; do not edit.\nuse {rhai_crate} as __rhai_syntax_gen_rhai;\n");
-        // Emit the same instruction layout used by validation, with borrowed
-        // literals and edge slices. There is only one graph and interpreter
-        // per module; the registrations select their entry points.
+        // Individually fixed rules can still need a graph when registered
+        // together under one shared keyword. Do not omit that combined parser.
+        let general = self.sequences.iter().any(Option::is_none)
+            || keywords.iter().any(|keyword| keyword.owners.len() > 1);
         output.push_str(include_str!("types.rs"));
-        output.push_str(include_str!("instructions.rs"));
         output.push_str(include_str!("runtime.rs"));
+        if general {
+            output.push_str(include_str!("instructions.rs"));
+            output.push_str(include_str!("parser.rs"));
+        }
         writeln!(output, "\nconst TOKENS: &[&str] = &{:?};", self.tokens).unwrap();
         // Rule names by owner index, for the `main` branch of a match with no choices.
         let names = rules.iter().map(|rule| &rule.name).collect::<Vec<_>>();
         writeln!(output, "const RULE_NAMES: &[&str] = &{names:?};").unwrap();
-        output.push_str("const GRAPH: &[SyntaxInstruction] = &{\nuse Instruction::*;\n[\n");
+        let mut labels = names.iter().copied().collect::<BTreeSet<_>>();
         for node in &self.nodes {
-            if let Instruction::Fork(children) = node {
-                writeln!(output, "Fork(&{children:?}),").unwrap();
-            } else {
-                writeln!(output, "{node:?},").unwrap();
+            match node {
+                Instruction::Close { name: label, .. }
+                | Instruction::Branch { label, .. }
+                | Instruction::RepeatStart { label, .. } => {
+                    labels.insert(label);
+                }
+                _ => {}
             }
         }
-        output.push_str("]\n};\n");
+        writeln!(
+            output,
+            "const LABELS: &[&str] = &{:?};",
+            labels.into_iter().collect::<Vec<_>>()
+        )
+        .unwrap();
+        if general {
+            output.push_str("const GRAPH: &[SyntaxInstruction] = &{\nuse Instruction::*;\n[\n");
+            for node in &self.nodes {
+                if let Instruction::Fork { children } = node {
+                    writeln!(output, "Fork {{ children: &{children:?} }},").unwrap();
+                } else {
+                    writeln!(output, "{node:?},").unwrap();
+                }
+            }
+            output.push_str("]\n};\n");
+        }
         // A caller can register one rule by itself or register all rules
         // sharing a keyword with the combined entry point.
         for (owner, rule) in rules.iter().enumerate() {
@@ -601,6 +877,13 @@ impl Graph {
             if rules[selected[0]].raw {
                 let index = selected[0];
                 writeln!(output, "let raw_{index} = Shared::clone(&raw_{index});\nlet parse = syntax_raw_parser(engine, {keyword:?}, &{roots:?}, move |text, ch| raw_{index}(text, ch))?;\nengine.register_custom_syntax_without_look_ahead_raw({keyword:?}, parse, false, move |context, inputs, state| {{\neval_syntax(context, inputs, state, |context, owner, captures| match owner {{").unwrap();
+            } else if selected.len() == 1 && self.sequences[selected[0]].is_some() {
+                let (tokens, records) = self.sequences[selected[0]].as_ref().unwrap();
+                let tokens = tokens
+                    .iter()
+                    .map(|text| self.token_ids[text])
+                    .collect::<Vec<_>>();
+                writeln!(output, "let parse = syntax_sequence_parser(engine, &{tokens:?}, {records:?});\nengine.register_custom_syntax_with_state_raw({keyword:?}, parse, false, move |context, inputs, state| {{\neval_syntax(context, inputs, state, |context, owner, captures| match owner {{").unwrap();
             } else {
                 writeln!(output, "let parse = syntax_parser(engine, {keyword:?}, &{roots:?})?;\nengine.register_custom_syntax_with_state_raw({keyword:?}, parse, false, move |context, inputs, state| {{\neval_syntax(context, inputs, state, |context, owner, captures| match owner {{").unwrap();
             }
@@ -613,16 +896,19 @@ impl Graph {
     }
 }
 
-fn add_count(pending: &mut BTreeMap<usize, u8>, node: usize, count: u8) {
+fn add_count(pending: &mut BTreeMap<State, u8>, node: State, count: u8) -> u8 {
     let total = pending.entry(node).or_default();
+    let previous = *total;
     *total = (*total + count).min(2);
+    *total - previous
 }
 
+/// Shared budget for validation across all registered starting keywords.
 #[derive(Default)]
 struct Budget {
-    // Shared across keywords: several individually modest rule sets can
-    // otherwise add up to unbounded validation work for one grammar.
+    /// Distinct reachable frontiers visited during lookahead analysis.
     decisions: usize,
+    /// Closure and transition operations performed during analysis.
     steps: usize,
 }
 
