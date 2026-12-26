@@ -33,7 +33,7 @@ pub const KEYWORD_IS_DEF_FN: &str = "is_def_fn";
 #[cfg(not(feature = "no_function"))]
 #[cfg(not(feature = "no_ast"))]
 pub const KEYWORD_THIS: &str = "this";
-#[cfg(any(not(feature = "no_function"), not(feature = "no_optimize")))]
+#[cfg(not(feature = "no_function"))]
 #[cfg(not(feature = "no_module"))]
 pub const KEYWORD_GLOBAL: &str = "global";
 #[cfg(not(feature = "no_object"))]
