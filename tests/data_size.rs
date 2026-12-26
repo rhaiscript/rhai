@@ -27,9 +27,9 @@ fn test_map_template_size() {
 
     let ast = engine.compile("#{ a: #{ x: 1 }, b: input }").unwrap();
     scope.set_value("input", Map::new());
-    engine.set_max_map_size(3);
+    engine.set_max_map_size(403);
     assert_eq!(engine.eval_ast_with_scope::<Map>(&mut scope, &ast).unwrap().len(), 2);
-    engine.set_max_map_size(2);
+    engine.set_max_map_size(402);
     assert!(matches!(*engine.eval_ast_with_scope::<Map>(&mut scope, &ast).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
 
     #[cfg(not(feature = "no_index"))]
@@ -37,9 +37,9 @@ fn test_map_template_size() {
         engine.set_max_map_size(0);
         let ast = engine.compile("#{ a: [1, 2], b: input }").unwrap();
         scope.set_value("input", vec![rhai::Dynamic::from_int(3), rhai::Dynamic::from_int(4)]);
-        engine.set_max_array_size(4);
+        engine.set_max_array_size(204);
         assert_eq!(engine.eval_ast_with_scope::<Map>(&mut scope, &ast).unwrap().len(), 2);
-        engine.set_max_array_size(3);
+        engine.set_max_array_size(203);
         assert!(matches!(*engine.eval_ast_with_scope::<Map>(&mut scope, &ast).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
     }
 }
@@ -215,6 +215,8 @@ fn test_max_array_size() {
         EvalAltResult::ErrorDataTooLarge(..)
     ));
 
+    engine.set_max_array_size(310);
+
     assert_eq!(
         engine
             .eval::<INT>(
@@ -344,7 +346,15 @@ fn test_max_map_size_assignment() {
     ];
 
     for (setup, assignment, oversized) in cases {
-        for limit in [4, 5, 0] {
+        let base_size = if setup.contains("[#{a:1,b:2}, #{c:3,d:4}]") {
+            404
+        } else if setup.contains("child: #{") || setup.contains("[#{a:1,b:2,c:3,d:4}]") || setup.contains("child: [#{") {
+            204
+        } else {
+            4
+        };
+        let extra = if assignment.contains("#{x:42}") || assignment.contains("grow_array()") { 201 } else { 1 };
+        for limit in [base_size, base_size + extra, 0] {
             let hits = Arc::new(AtomicUsize::new(0));
             let mut engine = Engine::new();
             engine.set_max_map_size(limit);
@@ -366,7 +376,7 @@ fn test_max_map_size_assignment() {
 
             let script = format!("{setup} marker(); {assignment} marker();");
             let result = engine.run(&script);
-            if oversized && limit == 4 {
+            if oversized && limit == base_size {
                 assert!(matches!(*result.unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)), "{script}");
                 assert_eq!(hits.load(Ordering::SeqCst), 1, "{script}");
             } else {
@@ -469,4 +479,52 @@ fn test_max_map_size() {
             .len(),
         4
     );
+}
+
+#[cfg(not(feature = "no_index"))]
+#[test]
+fn test_deeply_nested_array_size_limit() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut engine = Engine::new();
+            engine.set_max_array_size(100_000);
+            let res = engine.eval::<()>("let a = []; for i in 0..50000 { a = [a]; }");
+            assert!(matches!(*res.unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(not(feature = "no_index"))]
+#[test]
+fn test_exponential_nested_array_size_limit() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut engine = Engine::new();
+            engine.set_max_array_size(100_000);
+            let res = engine.eval::<()>("let a = []; for i in 0..20 { a = [a, a, a, a, a, a, a, a, a, a]; }");
+            assert!(matches!(*res.unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(not(feature = "no_object"))]
+#[test]
+fn test_deeply_nested_map_size_limit() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut engine = Engine::new();
+            engine.set_max_map_size(100_000);
+            let res = engine.eval::<()>("let m = #{}; for i in 0..50000 { m = #{ a: m }; }");
+            assert!(matches!(*res.unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

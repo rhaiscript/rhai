@@ -53,7 +53,15 @@ fn chain_mutations_check_root_map_size() {
     ];
 
     for (setup, mutation, oversized) in cases {
-        for limit in [4, 5, 0] {
+        let base_size = if setup.contains("[#{a:1,b:2}, #{c:3,d:4}]") {
+            404
+        } else if setup.contains("child: #{") || setup.contains("[#{a:1,b:2,c:3,d:4}]") || setup.contains("child: [#{") {
+            204
+        } else {
+            4
+        };
+        let extra = if mutation.contains("#{x:42}") || mutation.contains("grow_array()") { 201 } else { 1 };
+        for limit in [base_size, base_size + extra, 0] {
             let mut engine = Engine::new();
             engine.set_max_map_size(limit);
             engine.register_fn("grow_map", |map: &mut rhai::Map| {
@@ -74,7 +82,7 @@ fn chain_mutations_check_root_map_size() {
             for grain in [false, true] {
                 hits.store(0, Ordering::SeqCst);
                 let result = if grain { Vm::new(&engine).eval_with_scope(&mut Scope::new(), &program) } else { engine.eval_ast::<Dynamic>(&ast) };
-                if oversized && limit == 4 {
+                if oversized && limit == base_size {
                     assert!(matches!(*result.unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)), "{source}, grain={grain}");
                     assert_eq!(hits.load(Ordering::SeqCst), 1, "{source}, grain={grain}");
                 } else {
@@ -157,13 +165,13 @@ fn map_template_limits_include_constants() {
 
     let ast = engine.compile("#{ a: #{ x: 1 }, b: input }").unwrap();
     let program = Compiler::new().compile(&ast);
-    for limit in [3, 2] {
+    for limit in [403, 402] {
         engine.set_max_map_size(limit);
         let mut scope = Scope::new();
         scope.push("input", rhai::Map::new());
         let walker = engine.eval_ast_with_scope::<Dynamic>(&mut scope, &ast);
         let vm = Vm::new(&engine).eval_with_scope(&mut scope, &program);
-        assert_eq!(vm.is_ok(), limit == 3);
+        assert_eq!(vm.is_ok(), limit == 403);
         assert_eq!(format!("{vm:?}"), format!("{walker:?}"));
     }
 
@@ -172,14 +180,14 @@ fn map_template_limits_include_constants() {
         engine.set_max_map_size(0);
         let ast = engine.compile("#{ a: [1, 2], b: input }").unwrap();
         let program = Compiler::new().compile(&ast);
-        for limit in [4, 3] {
+        for limit in [204, 203] {
             engine.set_max_array_size(limit);
             let mut scope = Scope::new();
             scope.push("input", vec![Dynamic::from_int(3), Dynamic::from_int(4)]);
             let walker = engine.eval_ast_with_scope::<Dynamic>(&mut scope, &ast);
             let vm = Vm::new(&engine).eval_with_scope(&mut scope, &program);
             assert_eq!(format!("{vm:?}"), format!("{walker:?}"));
-            assert_eq!(vm.is_ok(), limit == 4);
+            assert_eq!(vm.is_ok(), limit == 204);
         }
 
         engine.set_max_array_size(20);
