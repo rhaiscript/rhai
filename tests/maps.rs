@@ -562,3 +562,17 @@ fn test_map_to_json_non_finite_floats() {
     assert_eq!(json, r#"{"a":null,"b":null}"#);
     assert!(engine.parse_json(&json, true).unwrap()["a"].is_unit());
 }
+
+#[test]
+fn test_map_to_json_chars() {
+    let engine = Engine::new();
+
+    assert_eq!(engine.eval::<String>(r#"#{a: 'x', b: '"', c: '\'', d: '\n', e: '\u200d'}.to_json()"#).unwrap(), "{\"a\":\"x\",\"b\":\"\\\"\",\"c\":\"'\",\"d\":\"\\n\",\"e\":\"\u{200d}\"}");
+
+    let mut map = Map::new();
+    map.insert("a".into(), 'x'.into());
+    assert_eq!(rhai::format_map_as_json(&map), r#"{"a":"x"}"#);
+
+    #[cfg(not(feature = "no_index"))]
+    assert_eq!(engine.eval::<String>("#{a: ['x', #{b: 'y'}]}.to_json()").unwrap(), r#"{"a":["x",{"b":"y"}]}"#);
+}

@@ -212,6 +212,8 @@ fn format_dynamic_as_json(
     match value.0 {
         Union::Unit(..) => *result += "null",
         Union::Str(ref s, _, _) => format_str_as_json(result, s),
+        // JSON has no character type
+        Union::Char(ch, _, _) => format_str_as_json(result, ch.encode_utf8(&mut [0; 4])),
         Union::FnPtr(ref f, _, _) if f.is_curried() => {
             *result += "[";
             format_str_as_json(result, f.fn_name());
