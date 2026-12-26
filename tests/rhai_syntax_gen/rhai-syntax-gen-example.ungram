@@ -27,6 +27,8 @@ UnboundedZero = 'unbounded_zero' 'step'* 'done'
 UnboundedMin = 'unbounded_min' 'step'{2,} 'done'
 UnboundedSuffix = 'unbounded_suffix' 'x'* 'x' 'done'
 UnboundedNested = 'unbounded_nested' ('begin' ('entry' name:'$ident$')+ 'end')+ 'done'
+CommaSeparated = 'comma_separated' '[' item:'$ident$',* ']'
+DotSeparated = 'dot_separated' '[' item:'$ident$'.+ ']'
 GraphReference = (head:'graph_ref' | head:'another_graph_ref') SharedPart{2}
 SharedPart = 'segment' value:'$ident$'
 

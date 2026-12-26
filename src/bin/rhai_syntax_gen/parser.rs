@@ -225,7 +225,10 @@ fn close(mut pending: Vec<Cursor>) -> Result<Vec<Cursor>, ParseError> {
                     pending.push(cursor);
                 }
             }
-            Instruction::RepeatEnd { start } => {
+            Instruction::RepeatEnd {
+                start,
+                next_iteration,
+            } => {
                 let counter = cursor
                     .repeats
                     .last_mut()
@@ -236,7 +239,6 @@ fn close(mut pending: Vec<Cursor>) -> Result<Vec<Cursor>, ParseError> {
                 let Instruction::RepeatStart {
                     min,
                     max,
-                    body,
                     next,
                     ..
                 } = GRAPH[start]
@@ -264,7 +266,7 @@ fn close(mut pending: Vec<Cursor>) -> Result<Vec<Cursor>, ParseError> {
                     pending.push(exit);
                 }
                 if max.map_or(true, |max| count < max) {
-                    cursor.node = body;
+                    cursor.node = next_iteration;
                     pending.push(cursor);
                 }
             }

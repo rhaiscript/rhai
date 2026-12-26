@@ -571,6 +571,34 @@ fn unbounded_counts_handle_zero_minima_suffixes_and_nesting() {
 }
 
 #[test]
+fn punctuation_separators_repeat_without_trailing_separator() {
+    let mut engine = rhai::Engine::new();
+    generated::register_comma_separated(&mut engine, |_, captures| {
+        assert!(captures
+            .captures
+            .iter()
+            .all(|capture| capture.name == "item" && matches!(capture.value, generated::SyntaxCaptureValue::Expression(_))));
+        Ok(rhai::Dynamic::from_int(captures.captures.len() as rhai::INT))
+    })
+    .unwrap();
+    generated::register_dot_separated(&mut engine, |_, captures| {
+        assert!(captures
+            .captures
+            .iter()
+            .all(|capture| capture.name == "item" && matches!(capture.value, generated::SyntaxCaptureValue::Expression(_))));
+        Ok(rhai::Dynamic::from_int(captures.captures.len() as rhai::INT))
+    })
+    .unwrap();
+
+    assert_eq!(engine.eval::<rhai::INT>("comma_separated []").unwrap(), 0);
+    assert_eq!(engine.eval::<rhai::INT>("comma_separated [a,b,c]").unwrap(), 3);
+    assert!(engine.compile("comma_separated [a,]").is_err());
+    assert!(engine.compile("dot_separated []").is_err());
+    assert_eq!(engine.eval::<rhai::INT>("dot_separated [a.a.a]").unwrap(), 3);
+    assert!(engine.compile("dot_separated [a.]").is_err());
+}
+
+#[test]
 fn malformed_capture_records_return_errors_without_unbounded_allocation() {
     let mut engine = rhai::Engine::new();
     for records in [format!("syntax 0 0 {} 0 0\n", usize::MAX), "syntax 0 0 1 1 0\nraw 1:β\nspan text 0 1\n".into(), "syntax 0 0 0 1 0\nspan name 0 1\n".into()] {

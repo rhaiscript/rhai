@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{rust_identifier, GeneratedRule, Repetitions};
+use super::{rust_identifier, GeneratedRule, RepeatSpec, Repetitions};
 
 const MAX_GRAPH_NODES: usize = 65_536;
 const MAX_RULE_DEPTH: usize = 256;
@@ -283,8 +283,11 @@ impl Graph {
                 repetitions,
                 body,
                 label,
-                0,
-                None,
+                &RepeatSpec {
+                    min: 0,
+                    max: None,
+                    separator: None,
+                },
                 next,
                 stack,
                 depth,
@@ -298,8 +301,8 @@ impl Graph {
                     Rule::Alt(_) => true,
                     Rule::Node(node) => repetitions
                         .get(&grammar[*node].name)
-                        .map_or(false, |&(min, max)| {
-                            min > 0 && max.map_or(true, |max| min < max)
+                        .map_or(false, |repeat| {
+                            repeat.min > 0 && repeat.max.map_or(true, |max| repeat.min < max)
                         }),
                     _ => false,
                 };
@@ -323,14 +326,13 @@ impl Graph {
                     ));
                 }
                 stack.push(*node);
-                let result = if let Some(&(min, max)) = repetitions.get(&data.name) {
+                let result = if let Some(repeat) = repetitions.get(&data.name) {
                     self.repeat(
                         grammar,
                         repetitions,
                         &data.rule,
                         label,
-                        min,
-                        max,
+                        repeat,
                         next,
                         stack,
                         depth,
@@ -358,13 +360,12 @@ impl Graph {
         repetitions: &Repetitions,
         rule: &ungrammar::Rule,
         label: &str,
-        min: usize,
-        max: Option<usize>,
+        repeat: &RepeatSpec,
         next: usize,
         stack: &mut Vec<ungrammar::Node>,
         depth: usize,
     ) -> Result<usize, String> {
-        if max == Some(0) {
+        if repeat.max == Some(0) {
             return Ok(next);
         }
         // Reserve the start before lowering its body: the end must point back
@@ -372,16 +373,19 @@ impl Graph {
         // or validated before it is replaced with the completed body entry.
         let start = self.push(Instruction::RepeatStart {
             label: label.into(),
-            min,
-            max,
+            min: repeat.min,
+            max: repeat.max,
             body: next,
             next,
         })?;
-        let end = self.push(Instruction::RepeatEnd { start })?;
+        let end = self.push(Instruction::RepeatEnd {
+            start,
+            next_iteration: next,
+        })?;
         let body = self.lower(grammar, repetitions, rule, label, end, stack, depth)?;
         // A fixed repeat of a no-op body has no graph effect. In particular,
         // do not iterate a huge count just to rediscover the same empty path.
-        if body == end && max == Some(min) {
+        if body == end && repeat.max == Some(repeat.min) {
             self.nodes.truncate(start);
             self.raw_nodes.truncate(start);
             return Ok(next);
@@ -389,13 +393,31 @@ impl Graph {
         // Any zero-consuming route through an unbounded body would allow
         // infinitely many iterations on one input prefix. Reject before
         // closure/ambiguity analysis, rather than relying on its work budget.
-        if max.is_none() && self.nullable(body, end)? {
+        if repeat.max.is_none() && self.nullable(body, end)? {
             return Err("unbounded repetition body can match empty input".into());
         }
+        // Enter the body directly for the first item. Subsequent items pass
+        // through the separator before returning to the same shared body.
+        let mut next_iteration = body;
+        if let Some(separator) = &repeat.separator {
+            let token = *self.token_ids.entry(separator.clone()).or_insert_with(|| {
+                let index = self.tokens.len();
+                self.tokens.push(separator.clone());
+                index
+            });
+            next_iteration = self.push(Instruction::Token {
+                token,
+                next: next_iteration,
+            })?;
+        }
+        self.nodes[end] = Instruction::RepeatEnd {
+            start,
+            next_iteration,
+        };
         self.nodes[start] = Instruction::RepeatStart {
             label: label.into(),
-            min,
-            max,
+            min: repeat.min,
+            max: repeat.max,
             body,
             next,
         };
@@ -445,15 +467,11 @@ impl Graph {
                 }
                 Some(children)
             }
-            Instruction::RepeatEnd { start } => {
-                let Instruction::RepeatStart {
-                    min,
-                    max,
-                    body,
-                    next,
-                    ..
-                } = self.nodes[*start]
-                else {
+            Instruction::RepeatEnd {
+                start,
+                next_iteration,
+            } => {
+                let Instruction::RepeatStart { min, max, next, .. } = self.nodes[*start] else {
                     unreachable!("repeat end points to its start");
                 };
                 // Every RepeatEnd was emitted by repeat() inside its matching
@@ -479,7 +497,7 @@ impl Graph {
                     children.push((next, exit));
                 }
                 if max.map_or(true, |max| count < max) {
-                    children.push((body, state.1));
+                    children.push((*next_iteration, state.1));
                 }
                 Some(children)
             }
@@ -696,7 +714,10 @@ impl Graph {
                         node = *body;
                     }
                 }
-                Instruction::RepeatEnd { start } => {
+                Instruction::RepeatEnd {
+                    start,
+                    next_iteration,
+                } => {
                     let counter = repeats.last_mut()?;
                     if counter.0 != *start {
                         return None;
@@ -704,7 +725,6 @@ impl Graph {
                     counter.1 += 1;
                     let Instruction::RepeatStart {
                         max: Some(max),
-                        body,
                         next,
                         ..
                     } = self.nodes[*start]
@@ -712,7 +732,7 @@ impl Graph {
                         return None;
                     };
                     if counter.1 < max {
-                        node = body;
+                        node = *next_iteration;
                     } else {
                         repeats.pop();
                         node = next;

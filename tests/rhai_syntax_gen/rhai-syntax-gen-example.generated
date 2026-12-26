@@ -369,6 +369,8 @@ enum Instruction<Text, Edges> {
     RepeatEnd {
         /// Matching `RepeatStart` instruction that owns this counter.
         start: usize,
+        /// Next occurrence entry; may begin a sequence of separator tokens.
+        next_iteration: usize,
     },
     /// Finish the syntax and dispatch to the handler with this index.
     Accept {
@@ -624,7 +626,10 @@ fn close(mut pending: Vec<Cursor>) -> Result<Vec<Cursor>, ParseError> {
                     pending.push(cursor);
                 }
             }
-            Instruction::RepeatEnd { start } => {
+            Instruction::RepeatEnd {
+                start,
+                next_iteration,
+            } => {
                 let counter = cursor
                     .repeats
                     .last_mut()
@@ -635,7 +640,6 @@ fn close(mut pending: Vec<Cursor>) -> Result<Vec<Cursor>, ParseError> {
                 let Instruction::RepeatStart {
                     min,
                     max,
-                    body,
                     next,
                     ..
                 } = GRAPH[start]
@@ -663,7 +667,7 @@ fn close(mut pending: Vec<Cursor>) -> Result<Vec<Cursor>, ParseError> {
                     pending.push(exit);
                 }
                 if max.map_or(true, |max| count < max) {
-                    cursor.node = body;
+                    cursor.node = next_iteration;
                     pending.push(cursor);
                 }
             }
@@ -882,9 +886,9 @@ fn syntax_raw_parser(
     })
 }
 
-const TOKENS: &[&str] = &["ascending", "descending", "$ident$", "order", "$expr$", "where", "find", "$block$", "then", ")", "(", "inspect", "lookup", "command", "remove", "@", "choose", "short", "long", "small", "large", "multi", "]", "[", "select", "step", "repeat", "read_user", "tag", "capture_mix", "done", "item", "graph_stress", "entry", "begin", "nested_graph", "x", "counter_suffix", "fixed_repeat", "unbounded", "unbounded_zero", "unbounded_min", "unbounded_suffix", "end", "unbounded_nested", "segment", "graph_ref", "another_graph_ref", "$raw$", "{", "raw_text", "raw_pair", "raw_direct", "raw_mixed", "raw_group"];
-const RULE_NAMES: &[&str] = &["Find", "Inspect", "Lookup", "Remove", "Marker", "Choose", "Multi", "Select", "Repeat", "UserRead", "CaptureMix", "GraphStress", "NestedGraph", "CounterSuffix", "FixedRepeat", "Unbounded", "UnboundedZero", "UnboundedMin", "UnboundedSuffix", "UnboundedNested", "GraphReference", "SharedPart", "RawText", "RawPair", "RawDirect", "RawMixed", "RawGroup"];
-const LABELS: &[&str] = &["CaptureMix", "Choose", "CounterSuffix", "Find", "FixedRepeat", "GraphReference", "GraphStress", "Inspect", "Lookup", "Marker", "Multi", "NestedGraph", "RawDirect", "RawGroup", "RawMixed", "RawPair", "RawText", "Remove", "Repeat", "Select", "SharedPart", "Unbounded", "UnboundedMin", "UnboundedNested", "UnboundedSuffix", "UnboundedZero", "UserRead", "body", "filter", "first", "group", "head", "inner", "input", "item", "key", "length", "mode", "name", "nested", "outer", "second", "size", "tag", "target", "text", "value"];
+const TOKENS: &[&str] = &["ascending", "descending", "$ident$", "order", "$expr$", "where", "find", "$block$", "then", ")", "(", "inspect", "lookup", "command", "remove", "@", "choose", "short", "long", "small", "large", "multi", "]", "[", "select", "step", "repeat", "read_user", "tag", "capture_mix", "done", "item", "graph_stress", "entry", "begin", "nested_graph", "x", "counter_suffix", "fixed_repeat", "unbounded", "unbounded_zero", "unbounded_min", "unbounded_suffix", "end", "unbounded_nested", ",", "comma_separated", ".", "dot_separated", "segment", "graph_ref", "another_graph_ref", "$raw$", "{", "raw_text", "raw_pair", "raw_direct", "raw_mixed", "raw_group"];
+const RULE_NAMES: &[&str] = &["Find", "Inspect", "Lookup", "Remove", "Marker", "Choose", "Multi", "Select", "Repeat", "UserRead", "CaptureMix", "GraphStress", "NestedGraph", "CounterSuffix", "FixedRepeat", "Unbounded", "UnboundedZero", "UnboundedMin", "UnboundedSuffix", "UnboundedNested", "CommaSeparated", "DotSeparated", "GraphReference", "SharedPart", "RawText", "RawPair", "RawDirect", "RawMixed", "RawGroup"];
+const LABELS: &[&str] = &["CaptureMix", "Choose", "CommaSeparated", "CounterSuffix", "DotSeparated", "Find", "FixedRepeat", "GraphReference", "GraphStress", "Inspect", "Lookup", "Marker", "Multi", "NestedGraph", "RawDirect", "RawGroup", "RawMixed", "RawPair", "RawText", "Remove", "Repeat", "Select", "SharedPart", "Unbounded", "UnboundedMin", "UnboundedNested", "UnboundedSuffix", "UnboundedZero", "UserRead", "body", "filter", "first", "group", "head", "inner", "input", "item", "key", "length", "mode", "name", "nested", "outer", "second", "size", "tag", "target", "text", "value"];
 const GRAPH: &[SyntaxInstruction] = &{
 use Instruction::*;
 [
@@ -895,7 +899,7 @@ Token { token: 1, next: 0 },
 Branch { label: "mode", choice: 1, next: 3 },
 Fork { children: &[2, 4] },
 RepeatStart { label: "Find", min: 1, max: Some(3), body: 11, next: 5 },
-RepeatEnd { start: 6 },
+RepeatEnd { start: 6, next_iteration: 11 },
 Close { name: "key", next: 7 },
 Token { token: 2, next: 8 },
 Open { next: 9 },
@@ -980,7 +984,7 @@ Fork { children: &[81, 87] },
 Token { token: 24, next: 88 },
 Accept { owner: 8 },
 RepeatStart { label: "Repeat", min: 0, max: Some(2), body: 93, next: 90 },
-RepeatEnd { start: 91 },
+RepeatEnd { start: 91, next_iteration: 93 },
 Token { token: 25, next: 92 },
 Token { token: 26, next: 91 },
 Accept { owner: 9 },
@@ -1007,7 +1011,7 @@ Token { token: 29, next: 114 },
 Accept { owner: 11 },
 Token { token: 30, next: 116 },
 RepeatStart { label: "GraphStress", min: 1, max: Some(96), body: 132, next: 117 },
-RepeatEnd { start: 118 },
+RepeatEnd { start: 118, next_iteration: 132 },
 Close { name: "item", next: 119 },
 Token { token: 2, next: 120 },
 Open { next: 121 },
@@ -1024,11 +1028,11 @@ Fork { children: &[124, 131] },
 Token { token: 32, next: 118 },
 Accept { owner: 12 },
 RepeatStart { label: "NestedGraph", min: 1, max: Some(3), body: 148, next: 134 },
-RepeatEnd { start: 135 },
+RepeatEnd { start: 135, next_iteration: 148 },
 Close { name: "outer", next: 136 },
 Token { token: 30, next: 137 },
 RepeatStart { label: "NestedGraph", min: 1, max: Some(3), body: 146, next: 138 },
-RepeatEnd { start: 139 },
+RepeatEnd { start: 139, next_iteration: 146 },
 Close { name: "inner", next: 140 },
 Close { name: "name", next: 141 },
 Token { token: 2, next: 142 },
@@ -1042,13 +1046,13 @@ Accept { owner: 13 },
 Token { token: 30, next: 150 },
 Token { token: 36, next: 151 },
 RepeatStart { label: "CounterSuffix", min: 1, max: Some(4), body: 155, next: 152 },
-RepeatEnd { start: 153 },
+RepeatEnd { start: 153, next_iteration: 155 },
 Token { token: 36, next: 154 },
 Token { token: 37, next: 153 },
 Accept { owner: 14 },
 Close { name: "group", next: 157 },
 RepeatStart { label: "FixedRepeat", min: 2, max: Some(2), body: 164, next: 158 },
-RepeatEnd { start: 159 },
+RepeatEnd { start: 159, next_iteration: 164 },
 Close { name: "item", next: 160 },
 Token { token: 2, next: 161 },
 Open { next: 162 },
@@ -1058,7 +1062,7 @@ Token { token: 38, next: 165 },
 Accept { owner: 15 },
 Token { token: 30, next: 167 },
 RepeatStart { label: "Unbounded", min: 1, max: None, body: 183, next: 168 },
-RepeatEnd { start: 169 },
+RepeatEnd { start: 169, next_iteration: 183 },
 Close { name: "item", next: 170 },
 Token { token: 2, next: 171 },
 Open { next: 172 },
@@ -1076,29 +1080,29 @@ Token { token: 39, next: 169 },
 Accept { owner: 16 },
 Token { token: 30, next: 185 },
 RepeatStart { label: "UnboundedZero", min: 0, max: None, body: 189, next: 186 },
-RepeatEnd { start: 187 },
+RepeatEnd { start: 187, next_iteration: 189 },
 Token { token: 25, next: 188 },
 Token { token: 40, next: 187 },
 Accept { owner: 17 },
 Token { token: 30, next: 191 },
 RepeatStart { label: "UnboundedMin", min: 2, max: None, body: 195, next: 192 },
-RepeatEnd { start: 193 },
+RepeatEnd { start: 193, next_iteration: 195 },
 Token { token: 25, next: 194 },
 Token { token: 41, next: 193 },
 Accept { owner: 18 },
 Token { token: 30, next: 197 },
 Token { token: 36, next: 198 },
 RepeatStart { label: "UnboundedSuffix", min: 0, max: None, body: 202, next: 199 },
-RepeatEnd { start: 200 },
+RepeatEnd { start: 200, next_iteration: 202 },
 Token { token: 36, next: 201 },
 Token { token: 42, next: 200 },
 Accept { owner: 19 },
 Token { token: 30, next: 204 },
 RepeatStart { label: "UnboundedNested", min: 1, max: None, body: 215, next: 205 },
-RepeatEnd { start: 206 },
+RepeatEnd { start: 206, next_iteration: 215 },
 Token { token: 43, next: 207 },
 RepeatStart { label: "UnboundedNested", min: 1, max: None, body: 214, next: 208 },
-RepeatEnd { start: 209 },
+RepeatEnd { start: 209, next_iteration: 214 },
 Close { name: "name", next: 210 },
 Token { token: 2, next: 211 },
 Open { next: 212 },
@@ -1106,69 +1110,89 @@ Token { token: 33, next: 213 },
 Token { token: 34, next: 209 },
 Token { token: 44, next: 206 },
 Accept { owner: 20 },
-RepeatStart { label: "GraphReference", min: 2, max: Some(2), body: 223, next: 217 },
-RepeatEnd { start: 218 },
-Close { name: "value", next: 219 },
-Token { token: 2, next: 220 },
-Open { next: 221 },
-Token { token: 45, next: 222 },
-Close { name: "head", next: 218 },
-Token { token: 46, next: 224 },
-Open { next: 225 },
-Branch { label: "GraphReference", choice: 0, next: 226 },
-Close { name: "head", next: 218 },
-Token { token: 47, next: 228 },
-Open { next: 229 },
-Branch { label: "GraphReference", choice: 1, next: 230 },
-Fork { children: &[227, 231] },
+Token { token: 22, next: 217 },
+RepeatStart { label: "CommaSeparated", min: 0, max: None, body: 223, next: 218 },
+RepeatEnd { start: 219, next_iteration: 224 },
+Close { name: "item", next: 220 },
+Token { token: 2, next: 221 },
+Open { next: 222 },
+Token { token: 45, next: 223 },
+Token { token: 23, next: 219 },
+Token { token: 46, next: 225 },
 Accept { owner: 21 },
-Close { name: "value", next: 233 },
-Token { token: 2, next: 234 },
-Open { next: 235 },
-Token { token: 45, next: 236 },
+Token { token: 22, next: 227 },
+RepeatStart { label: "DotSeparated", min: 1, max: None, body: 233, next: 228 },
+RepeatEnd { start: 229, next_iteration: 234 },
+Close { name: "item", next: 230 },
+Token { token: 2, next: 231 },
+Open { next: 232 },
+Token { token: 47, next: 233 },
+Token { token: 23, next: 229 },
+Token { token: 48, next: 235 },
 Accept { owner: 22 },
-Close { name: "text", next: 238 },
-Token { token: 48, next: 239 },
-Open { next: 240 },
-Token { token: 49, next: 241 },
-Token { token: 50, next: 242 },
+RepeatStart { label: "GraphReference", min: 2, max: Some(2), body: 243, next: 237 },
+RepeatEnd { start: 238, next_iteration: 243 },
+Close { name: "value", next: 239 },
+Token { token: 2, next: 240 },
+Open { next: 241 },
+Token { token: 49, next: 242 },
+Close { name: "head", next: 238 },
+Token { token: 50, next: 244 },
+Open { next: 245 },
+Branch { label: "GraphReference", choice: 0, next: 246 },
+Close { name: "head", next: 238 },
+Token { token: 51, next: 248 },
+Open { next: 249 },
+Branch { label: "GraphReference", choice: 1, next: 250 },
+Fork { children: &[247, 251] },
 Accept { owner: 23 },
-Close { name: "second", next: 244 },
-Token { token: 48, next: 245 },
-Open { next: 246 },
-Token { token: 49, next: 247 },
-Close { name: "first", next: 248 },
-Token { token: 48, next: 249 },
-Open { next: 250 },
-Token { token: 49, next: 251 },
-Token { token: 51, next: 252 },
+Close { name: "value", next: 253 },
+Token { token: 2, next: 254 },
+Open { next: 255 },
+Token { token: 49, next: 256 },
 Accept { owner: 24 },
-Close { name: "text", next: 254 },
-Token { token: 48, next: 255 },
-Open { next: 256 },
-Token { token: 52, next: 257 },
+Close { name: "text", next: 258 },
+Token { token: 52, next: 259 },
+Open { next: 260 },
+Token { token: 53, next: 261 },
+Token { token: 54, next: 262 },
 Accept { owner: 25 },
-Close { name: "value", next: 259 },
-Token { token: 4, next: 260 },
-Open { next: 261 },
-Token { token: 8, next: 262 },
-Close { name: "text", next: 263 },
-Token { token: 48, next: 264 },
-Open { next: 265 },
-Token { token: 49, next: 266 },
-Close { name: "input", next: 267 },
-Token { token: 4, next: 268 },
-Open { next: 269 },
-Token { token: 53, next: 270 },
+Close { name: "second", next: 264 },
+Token { token: 52, next: 265 },
+Open { next: 266 },
+Token { token: 53, next: 267 },
+Close { name: "first", next: 268 },
+Token { token: 52, next: 269 },
+Open { next: 270 },
+Token { token: 53, next: 271 },
+Token { token: 55, next: 272 },
 Accept { owner: 26 },
-Token { token: 43, next: 272 },
-Close { name: "group", next: 273 },
 Close { name: "text", next: 274 },
-Token { token: 48, next: 275 },
+Token { token: 52, next: 275 },
 Open { next: 276 },
-Token { token: 49, next: 277 },
-Open { next: 278 },
-Token { token: 54, next: 279 },
+Token { token: 56, next: 277 },
+Accept { owner: 27 },
+Close { name: "value", next: 279 },
+Token { token: 4, next: 280 },
+Open { next: 281 },
+Token { token: 8, next: 282 },
+Close { name: "text", next: 283 },
+Token { token: 52, next: 284 },
+Open { next: 285 },
+Token { token: 53, next: 286 },
+Close { name: "input", next: 287 },
+Token { token: 4, next: 288 },
+Open { next: 289 },
+Token { token: 57, next: 290 },
+Accept { owner: 28 },
+Token { token: 43, next: 292 },
+Close { name: "group", next: 293 },
+Close { name: "text", next: 294 },
+Token { token: 52, next: 295 },
+Open { next: 296 },
+Token { token: 53, next: 297 },
+Open { next: 298 },
+Token { token: 58, next: 299 },
 ]
 };
 
@@ -1532,25 +1556,15 @@ _ => Err("invalid custom syntax handler".into()),
 Ok(())
 }
 
-pub fn register_graph_reference<H20>(engine: &mut Engine, handler_20: H20) -> Result<(), ParseError>
+pub fn register_comma_separated<H20>(engine: &mut Engine, handler_20: H20) -> Result<(), ParseError>
 where
 H20: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
 {
 let handler_20 = Shared::new(handler_20);
 {
 let handler_20 = Shared::clone(&handler_20);
-let parse = syntax_parser(engine, "graph_ref", &[232])?;
-engine.register_custom_syntax_with_state_raw("graph_ref", parse, false, move |context, inputs, state| {
-eval_syntax(context, inputs, state, |context, owner, captures| match owner {
-20 => handler_20(context, captures),
-_ => Err("invalid custom syntax handler".into()),
-})
-});
-}
-{
-let handler_20 = Shared::clone(&handler_20);
-let parse = syntax_parser(engine, "another_graph_ref", &[232])?;
-engine.register_custom_syntax_with_state_raw("another_graph_ref", parse, false, move |context, inputs, state| {
+let parse = syntax_parser(engine, "comma_separated", &[226])?;
+engine.register_custom_syntax_with_state_raw("comma_separated", parse, false, move |context, inputs, state| {
 eval_syntax(context, inputs, state, |context, owner, captures| match owner {
 20 => handler_20(context, captures),
 _ => Err("invalid custom syntax handler".into()),
@@ -1560,15 +1574,15 @@ _ => Err("invalid custom syntax handler".into()),
 Ok(())
 }
 
-pub fn register_shared_part<H21>(engine: &mut Engine, handler_21: H21) -> Result<(), ParseError>
+pub fn register_dot_separated<H21>(engine: &mut Engine, handler_21: H21) -> Result<(), ParseError>
 where
 H21: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
 {
 let handler_21 = Shared::new(handler_21);
 {
 let handler_21 = Shared::clone(&handler_21);
-let parse = syntax_sequence_parser(engine, &[45, 2], "syntax 21 1 1 1 0\ninput 0\nspan value 0 1\n");
-engine.register_custom_syntax_with_state_raw("segment", parse, false, move |context, inputs, state| {
+let parse = syntax_parser(engine, "dot_separated", &[236])?;
+engine.register_custom_syntax_with_state_raw("dot_separated", parse, false, move |context, inputs, state| {
 eval_syntax(context, inputs, state, |context, owner, captures| match owner {
 21 => handler_21(context, captures),
 _ => Err("invalid custom syntax handler".into()),
@@ -1578,18 +1592,25 @@ _ => Err("invalid custom syntax handler".into()),
 Ok(())
 }
 
-pub fn register_raw_text<H22, R22>(engine: &mut Engine, handler_22: H22, raw_22: R22) -> Result<(), ParseError>
+pub fn register_graph_reference<H22>(engine: &mut Engine, handler_22: H22) -> Result<(), ParseError>
 where
 H22: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
-R22: Fn(&mut String, char) -> bool + Send + Sync + 'static,
 {
 let handler_22 = Shared::new(handler_22);
-let raw_22 = Shared::new(raw_22);
 {
 let handler_22 = Shared::clone(&handler_22);
-let raw_22 = Shared::clone(&raw_22);
-let parse = syntax_raw_parser(engine, "raw_text", &[243], move |text, ch| raw_22(text, ch))?;
-engine.register_custom_syntax_without_look_ahead_raw("raw_text", parse, false, move |context, inputs, state| {
+let parse = syntax_parser(engine, "graph_ref", &[252])?;
+engine.register_custom_syntax_with_state_raw("graph_ref", parse, false, move |context, inputs, state| {
+eval_syntax(context, inputs, state, |context, owner, captures| match owner {
+22 => handler_22(context, captures),
+_ => Err("invalid custom syntax handler".into()),
+})
+});
+}
+{
+let handler_22 = Shared::clone(&handler_22);
+let parse = syntax_parser(engine, "another_graph_ref", &[252])?;
+engine.register_custom_syntax_with_state_raw("another_graph_ref", parse, false, move |context, inputs, state| {
 eval_syntax(context, inputs, state, |context, owner, captures| match owner {
 22 => handler_22(context, captures),
 _ => Err("invalid custom syntax handler".into()),
@@ -1599,18 +1620,15 @@ _ => Err("invalid custom syntax handler".into()),
 Ok(())
 }
 
-pub fn register_raw_pair<H23, R23>(engine: &mut Engine, handler_23: H23, raw_23: R23) -> Result<(), ParseError>
+pub fn register_shared_part<H23>(engine: &mut Engine, handler_23: H23) -> Result<(), ParseError>
 where
 H23: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
-R23: Fn(&mut String, char) -> bool + Send + Sync + 'static,
 {
 let handler_23 = Shared::new(handler_23);
-let raw_23 = Shared::new(raw_23);
 {
 let handler_23 = Shared::clone(&handler_23);
-let raw_23 = Shared::clone(&raw_23);
-let parse = syntax_raw_parser(engine, "raw_pair", &[253], move |text, ch| raw_23(text, ch))?;
-engine.register_custom_syntax_without_look_ahead_raw("raw_pair", parse, false, move |context, inputs, state| {
+let parse = syntax_sequence_parser(engine, &[49, 2], "syntax 23 1 1 1 0\ninput 0\nspan value 0 1\n");
+engine.register_custom_syntax_with_state_raw("segment", parse, false, move |context, inputs, state| {
 eval_syntax(context, inputs, state, |context, owner, captures| match owner {
 23 => handler_23(context, captures),
 _ => Err("invalid custom syntax handler".into()),
@@ -1620,7 +1638,7 @@ _ => Err("invalid custom syntax handler".into()),
 Ok(())
 }
 
-pub fn register_raw_direct<H24, R24>(engine: &mut Engine, handler_24: H24, raw_24: R24) -> Result<(), ParseError>
+pub fn register_raw_text<H24, R24>(engine: &mut Engine, handler_24: H24, raw_24: R24) -> Result<(), ParseError>
 where
 H24: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
 R24: Fn(&mut String, char) -> bool + Send + Sync + 'static,
@@ -1630,8 +1648,8 @@ let raw_24 = Shared::new(raw_24);
 {
 let handler_24 = Shared::clone(&handler_24);
 let raw_24 = Shared::clone(&raw_24);
-let parse = syntax_raw_parser(engine, "raw_direct", &[258], move |text, ch| raw_24(text, ch))?;
-engine.register_custom_syntax_without_look_ahead_raw("raw_direct", parse, false, move |context, inputs, state| {
+let parse = syntax_raw_parser(engine, "raw_text", &[263], move |text, ch| raw_24(text, ch))?;
+engine.register_custom_syntax_without_look_ahead_raw("raw_text", parse, false, move |context, inputs, state| {
 eval_syntax(context, inputs, state, |context, owner, captures| match owner {
 24 => handler_24(context, captures),
 _ => Err("invalid custom syntax handler".into()),
@@ -1641,7 +1659,7 @@ _ => Err("invalid custom syntax handler".into()),
 Ok(())
 }
 
-pub fn register_raw_mixed<H25, R25>(engine: &mut Engine, handler_25: H25, raw_25: R25) -> Result<(), ParseError>
+pub fn register_raw_pair<H25, R25>(engine: &mut Engine, handler_25: H25, raw_25: R25) -> Result<(), ParseError>
 where
 H25: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
 R25: Fn(&mut String, char) -> bool + Send + Sync + 'static,
@@ -1651,8 +1669,8 @@ let raw_25 = Shared::new(raw_25);
 {
 let handler_25 = Shared::clone(&handler_25);
 let raw_25 = Shared::clone(&raw_25);
-let parse = syntax_raw_parser(engine, "raw_mixed", &[271], move |text, ch| raw_25(text, ch))?;
-engine.register_custom_syntax_without_look_ahead_raw("raw_mixed", parse, false, move |context, inputs, state| {
+let parse = syntax_raw_parser(engine, "raw_pair", &[273], move |text, ch| raw_25(text, ch))?;
+engine.register_custom_syntax_without_look_ahead_raw("raw_pair", parse, false, move |context, inputs, state| {
 eval_syntax(context, inputs, state, |context, owner, captures| match owner {
 25 => handler_25(context, captures),
 _ => Err("invalid custom syntax handler".into()),
@@ -1662,7 +1680,7 @@ _ => Err("invalid custom syntax handler".into()),
 Ok(())
 }
 
-pub fn register_raw_group<H26, R26>(engine: &mut Engine, handler_26: H26, raw_26: R26) -> Result<(), ParseError>
+pub fn register_raw_direct<H26, R26>(engine: &mut Engine, handler_26: H26, raw_26: R26) -> Result<(), ParseError>
 where
 H26: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
 R26: Fn(&mut String, char) -> bool + Send + Sync + 'static,
@@ -1672,10 +1690,52 @@ let raw_26 = Shared::new(raw_26);
 {
 let handler_26 = Shared::clone(&handler_26);
 let raw_26 = Shared::clone(&raw_26);
-let parse = syntax_raw_parser(engine, "raw_group", &[280], move |text, ch| raw_26(text, ch))?;
-engine.register_custom_syntax_without_look_ahead_raw("raw_group", parse, false, move |context, inputs, state| {
+let parse = syntax_raw_parser(engine, "raw_direct", &[278], move |text, ch| raw_26(text, ch))?;
+engine.register_custom_syntax_without_look_ahead_raw("raw_direct", parse, false, move |context, inputs, state| {
 eval_syntax(context, inputs, state, |context, owner, captures| match owner {
 26 => handler_26(context, captures),
+_ => Err("invalid custom syntax handler".into()),
+})
+});
+}
+Ok(())
+}
+
+pub fn register_raw_mixed<H27, R27>(engine: &mut Engine, handler_27: H27, raw_27: R27) -> Result<(), ParseError>
+where
+H27: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
+R27: Fn(&mut String, char) -> bool + Send + Sync + 'static,
+{
+let handler_27 = Shared::new(handler_27);
+let raw_27 = Shared::new(raw_27);
+{
+let handler_27 = Shared::clone(&handler_27);
+let raw_27 = Shared::clone(&raw_27);
+let parse = syntax_raw_parser(engine, "raw_mixed", &[291], move |text, ch| raw_27(text, ch))?;
+engine.register_custom_syntax_without_look_ahead_raw("raw_mixed", parse, false, move |context, inputs, state| {
+eval_syntax(context, inputs, state, |context, owner, captures| match owner {
+27 => handler_27(context, captures),
+_ => Err("invalid custom syntax handler".into()),
+})
+});
+}
+Ok(())
+}
+
+pub fn register_raw_group<H28, R28>(engine: &mut Engine, handler_28: H28, raw_28: R28) -> Result<(), ParseError>
+where
+H28: for<'a> Fn(&mut EvalContext, SyntaxCaptures<'a>) -> RhaiResult + Send + Sync + 'static,
+R28: Fn(&mut String, char) -> bool + Send + Sync + 'static,
+{
+let handler_28 = Shared::new(handler_28);
+let raw_28 = Shared::new(raw_28);
+{
+let handler_28 = Shared::clone(&handler_28);
+let raw_28 = Shared::clone(&raw_28);
+let parse = syntax_raw_parser(engine, "raw_group", &[300], move |text, ch| raw_28(text, ch))?;
+engine.register_custom_syntax_without_look_ahead_raw("raw_group", parse, false, move |context, inputs, state| {
+eval_syntax(context, inputs, state, |context, owner, captures| match owner {
+28 => handler_28(context, captures),
 _ => Err("invalid custom syntax handler".into()),
 })
 });

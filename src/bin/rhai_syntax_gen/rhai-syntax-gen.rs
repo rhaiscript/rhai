@@ -16,7 +16,18 @@ mod graph;
 const MAX_NORMALIZED_GRAMMAR_BYTES: usize = 4 * 1024 * 1024;
 const MAX_NESTED_REPETITIONS: usize = 128;
 
-type Repetitions = std::collections::BTreeMap<String, (usize, Option<usize>)>;
+/// Repetition bounds and optional one-character separator for a normalized node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RepeatSpec {
+    /// Minimum number of matched occurrences.
+    min: usize,
+    /// Maximum number of matched occurrences, or `None` for an unbounded repeat.
+    max: Option<usize>,
+    /// Punctuation token required between occurrences, never after the final one.
+    separator: Option<String>,
+}
+
+type Repetitions = std::collections::BTreeMap<String, RepeatSpec>;
 
 /// Generated source and registration metadata.
 #[derive(Debug, Clone)]
@@ -95,9 +106,9 @@ fn rust_identifier(name: &str) -> String {
 }
 
 // Normalize repeat operators to fresh node references, append each unit's
-// definition, and record its bounds separately. An outer repeat can reference
-// an inner synthetic node without copying its body. The graph builder lowers these nodes with
-// their recorded bounds instead of exposing them as registrations.
+// definition, and record its bounds and optional separator. An outer repeat can
+// reference an inner synthetic node without copying its body. The graph builder
+// lowers these nodes without exposing them as registrations.
 fn expand_bounded_repetitions(source: &str) -> Result<(String, Repetitions), String> {
     let mut output = String::new();
     let mut rest = source;
@@ -142,8 +153,16 @@ fn expand_bounded_repetitions(source: &str) -> Result<(String, Repetitions), Str
                 maximum.unwrap()
             ));
         }
-        let unit_start = find_repeat_unit_start(&output, rest, open);
-        let unit = output[unit_start..].to_string();
+        let (prefix_end, separator) = if rest.as_bytes()[open] == b'{' {
+            (output.len(), None)
+        } else {
+            match unquoted_separator(&output)? {
+                Some((start, separator)) => (start, Some(separator)),
+                None => (output.len(), None),
+            }
+        };
+        let unit_start = find_repeat_unit_start(&output[..prefix_end], rest, open);
+        let unit = output[unit_start..prefix_end].trim_end().to_string();
         output.truncate(unit_start);
         let remainder = &rest[close + 1..];
 
@@ -186,7 +205,50 @@ fn expand_bounded_repetitions(source: &str) -> Result<(String, Repetitions), Str
             ensure_normalized_size(definitions.len(), definition.len())?;
             definitions.push_str(&definition);
             depths.insert(name.clone(), depth);
-            repetitions.insert(name, (minimum, maximum));
+            repetitions.insert(
+                name,
+                RepeatSpec {
+                    min: minimum,
+                    max: maximum,
+                    separator,
+                },
+            );
+        }
+
+        // One bare punctuation character immediately before `*` or `+` is
+        // generator sugar for a separator between repeated units. Require it to
+        // touch the unit: `'item'.+` is dot-separated items, while `'item' .+`
+        // is not sugar. Keep multi-character operators out of this extension:
+        // Rhai may tokenize them as one symbol rather than individual characters.
+        fn unquoted_separator(prefix: &str) -> Result<Option<(usize, String)>, String> {
+            let mut start = prefix.len();
+            for (index, ch) in prefix.char_indices().rev() {
+                if !unquoted_separator_char(ch) {
+                    break;
+                }
+                start = index;
+            }
+            if start == prefix.len()
+                || start == 0
+                || prefix[..start]
+                    .chars()
+                    .next_back()
+                    .map_or(true, char::is_whitespace)
+            {
+                return Ok(None);
+            }
+            if prefix[start..].chars().count() > 1 {
+                return Err("separated repetition supports one punctuation character".into());
+            }
+            Ok(Some((start, prefix[start..].to_string())))
+        }
+
+        fn unquoted_separator_char(ch: char) -> bool {
+            ch.is_ascii_punctuation()
+                && !matches!(
+                    ch,
+                    '\'' | '(' | ')' | '{' | '}' | '?' | '*' | '+' | '|' | '/' | '\\'
+                )
         }
         rest = remainder;
     }
@@ -251,9 +313,10 @@ fn parse_bound(value: &str, kind: &str) -> Result<usize, String> {
         .map_err(|_| format!("malformed bounded repetition: invalid {kind} `{value}`"))
 }
 
-// Scan backward from `{` to find the preceding parenthesized group, quoted
-// token, or identifier to duplicate. This is a preprocessing step, not a
-// general parser for either Ungrammar or Rhai expressions.
+// Scan backward from a repeat operator to find the preceding parenthesized
+// group, quoted token, or identifier to repeat. Keep an adjacent label with a
+// quoted token so captures remain attached to each occurrence. This is a
+// preprocessing step, not a general parser for Ungrammar or Rhai expressions.
 fn find_repeat_unit_start(prefix: &str, rest: &str, open: usize) -> usize {
     let before = prefix;
     let mut chars = before.char_indices().rev();
@@ -283,6 +346,19 @@ fn find_repeat_unit_start(prefix: &str, rest: &str, open: usize) -> usize {
                 start = open_quote;
             } else {
                 start = index;
+            }
+            let label_prefix = before[..start].trim_end();
+            if label_prefix.ends_with(':') {
+                let label_end = label_prefix.len() - 1;
+                let label_start = label_prefix[..label_end]
+                    .char_indices()
+                    .rev()
+                    .take_while(|(_, ch)| ch.is_ascii_alphanumeric() || *ch == '_')
+                    .map(|(index, _)| index)
+                    .last();
+                if let Some(label_start) = label_start {
+                    start = label_start;
+                }
             }
             break;
         }
@@ -563,12 +639,64 @@ mod tests {
             .parse()
             .unwrap();
         let repetitions = [
-            ("Outer".into(), (usize::MAX, Some(usize::MAX))),
-            ("Inner".into(), (0, Some(0))),
+            (
+                "Outer".into(),
+                RepeatSpec {
+                    min: usize::MAX,
+                    max: Some(usize::MAX),
+                    separator: None,
+                },
+            ),
+            (
+                "Inner".into(),
+                RepeatSpec {
+                    min: 0,
+                    max: Some(0),
+                    separator: None,
+                },
+            ),
         ]
         .into_iter()
         .collect();
         graph::Graph::compile(&grammar, &repetitions).unwrap();
+    }
+
+    #[test]
+    fn unquoted_separator_sugar_requires_adjacency_and_keeps_quoted_terminals() {
+        let (normalized, repetitions) =
+            expand_bounded_repetitions("Query = 'find' item:'$ident$',*").unwrap();
+        assert_eq!(
+            repetitions.values().next().unwrap().separator.as_deref(),
+            Some(",")
+        );
+        assert!(normalized.contains("= item:'$ident$'"));
+
+        let (normalized, repetitions) =
+            expand_bounded_repetitions("Query = 'find' item:'$ident$'.+").unwrap();
+        assert_eq!(
+            repetitions.values().next().unwrap().separator.as_deref(),
+            Some(".")
+        );
+        assert!(normalized.contains("= item:'$ident$'"));
+
+        let error = expand_bounded_repetitions("Query = 'find' item:'$ident$'::+").unwrap_err();
+        assert!(error.contains("one punctuation character"), "{error}");
+
+        let (_, repetitions) = expand_bounded_repetitions("Query = 'find' 'item' ','*").unwrap();
+        assert_eq!(repetitions.values().next().unwrap().separator, None);
+
+        for source in [
+            "Query = 'find' item:'$ident$' ,*",
+            "Query = 'find' item:'$ident$', *",
+            "Query = 'find' item:'$ident$'. +",
+        ] {
+            let (_, repetitions) = expand_bounded_repetitions(source).unwrap();
+            assert_eq!(
+                repetitions.values().next().unwrap().separator,
+                None,
+                "{source}"
+            );
+        }
     }
 
     #[test]

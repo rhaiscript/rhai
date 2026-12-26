@@ -57,6 +57,8 @@ enum Instruction<Text, Edges> {
     RepeatEnd {
         /// Matching `RepeatStart` instruction that owns this counter.
         start: usize,
+        /// Next occurrence entry; may begin a sequence of separator tokens.
+        next_iteration: usize,
     },
     /// Finish the syntax and dispatch to the handler with this index.
     Accept {

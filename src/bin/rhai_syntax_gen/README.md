@@ -357,12 +357,24 @@ callback files are write-once. A rule can contain:
 | Optional clause | `('where' filter:'$expr$')?` |
 | Bounded repetition | `('step'){0,2}`, `('step'){2}` |
 | Unbounded repetition | `('step')*`, `('step')+`, `('step'){2,}` |
+| Separated repetition | `List = 'list' '[' item:'$ident$',* ']'` |
 | Node reference | `Query = 'find' Part` followed by `Part = 'step'` |
 
 `{n}` means exactly `n`, and `{min,max}` includes both endpoints. These bounded
 forms remain supported. `*` means zero or more occurrences, `+` means one or
 more, and `{min,}` means at least `min` with no maximum. `+` and brace forms are
 generator extensions to Ungrammar. `{,max}` is not supported; use `{0,max}`.
+
+A single unquoted punctuation character immediately before `*` or `+` separates
+repeated items. For example, `List = 'list' '[' item:'$ident$',* ']'` accepts
+comma-separated identifiers, including an empty list, while
+`Dotted = 'dotted' '[' item:'$ident$'.+ ']'` accepts one or more
+dot-separated identifiers. The unit, separator, and repeat operator must be
+adjacent; whitespace on either side disables this shorthand. Longer punctuation
+runs are rejected because Rhai may tokenize them as a single operator. The
+separator is required only between items, so a trailing separator is not
+accepted. Use quoted terminals for ordinary repeats, such as `'item' ','*` for
+an item followed by zero or more commas.
 See [generation limits](#generation-limits) for the limits on repetition and
 nesting.
 
