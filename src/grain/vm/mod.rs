@@ -2177,6 +2177,22 @@ impl<'e> Vm<'e> {
         script_fn_ptr(program, name).ok_or_else(|| missing(name, pos))
     }
 
+    /// Put a global-level constant into the global module, if there is any function to use it.
+    #[cfg(not(feature = "no_function"))]
+    #[cfg(not(feature = "no_module"))]
+    fn set_global_constant(&mut self, program: &Program<'_>, name: &str, value: &Dynamic) {
+        if program.functions().is_empty() && self.global.lib.iter().all(|m| m.is_empty()) {
+            return;
+        }
+        crate::func::locked_write(
+            self.global
+                .constants
+                .get_or_insert_with(|| Shared::new(Locked::new(std::collections::BTreeMap::new()))),
+        )
+        .unwrap()
+        .insert(self.engine.get_interned_string(name), value.clone());
+    }
+
     /// Push the value of a namespace-qualified variable (`ns::bar`).
     #[cfg(not(feature = "no_module"))]
     fn load_qualified_named(&mut self, namespace: &str, name: &str, pos: Position) -> RhaiResult {
@@ -3904,7 +3920,7 @@ impl<'e> Vm<'e> {
                         .push(scope.get_mut_by_index(index).flatten_clone());
                 }
 
-                code::tag::STORE_LOCAL | code::tag::STORE_CONST => {
+                code::tag::STORE_LOCAL | code::tag::STORE_CONST | code::tag::STORE_GLOBAL_CONST => {
                     let slot = small(1)?;
                     let index = base + slot as usize;
                     if index >= scope.len() {
@@ -3912,11 +3928,19 @@ impl<'e> Vm<'e> {
                     }
                     // Flattened, as Rhai flattens a declaration's initializer.
                     let mut value = self.pop()?.flatten();
-                    value.set_access_mode(if tag == code::tag::STORE_CONST {
-                        AccessMode::ReadOnly
-                    } else {
+                    value.set_access_mode(if tag == code::tag::STORE_LOCAL {
                         AccessMode::ReadWrite
+                    } else {
+                        AccessMode::ReadOnly
                     });
+
+                    #[cfg(not(feature = "no_function"))]
+                    #[cfg(not(feature = "no_module"))]
+                    if tag == code::tag::STORE_GLOBAL_CONST {
+                        let (name, ..) = scope.get_entry_by_index(index);
+                        self.set_global_constant(program, name, &value);
+                    }
+
                     // This is a `let` that reuses the slot of a variable it
                     // shadows, so it replaces the old variable, cell and all,
                     // as Rhai does. Writing through the cell (see `place`)
@@ -4079,19 +4103,11 @@ impl<'e> Vm<'e> {
 
                     #[cfg(not(feature = "no_function"))]
                     #[cfg(not(feature = "no_module"))]
-                    if tag == code::tag::DECLARE_GLOBAL_CONST
-                        && (!program.functions().is_empty()
-                            || self.global.lib.iter().any(|module| !module.is_empty()))
-                    {
+                    if tag == code::tag::DECLARE_GLOBAL_CONST {
                         let value = scope
                             .get(name)
-                            .expect("the declaration just pushed this scope entry")
-                            .clone();
-                        crate::func::locked_write(self.global.constants.get_or_insert_with(|| {
-                            Shared::new(Locked::new(std::collections::BTreeMap::new()))
-                        }))
-                        .unwrap()
-                        .insert(self.engine.get_interned_string(name), value);
+                            .expect("the declaration just pushed this scope entry");
+                        self.set_global_constant(program, name, value);
                     }
                 }
 

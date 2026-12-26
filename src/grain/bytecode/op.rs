@@ -169,6 +169,8 @@ pub enum Op {
         slot: u16,
         /// Whether the value should be stored as a constant.
         is_const: bool,
+        /// Whether the constant is declared at the global level.
+        is_global: bool,
     },
 
     /// Push the value of the variable named `.0`, found by name.

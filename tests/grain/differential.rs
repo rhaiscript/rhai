@@ -67,6 +67,24 @@ fn run_vm(engine: &Engine, source: &str) -> Outcome {
     Outcome { result, scope: snapshot_scope(&scope) }
 }
 
+#[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_module"))]
+#[test]
+fn redeclared_global_constants_agree() {
+    let engine = corpus::engine();
+
+    for (script, expected) in [
+        ("const X = 1; fn f() { global::X } const X = 2; f()", "2"),
+        ("let X = 1; const X = 2; fn f() { global::X } f()", "2"),
+        // Not at the global level
+        ("const X = 1; fn f() { global::X } if true { const X = 2; const X = 3; } f()", "1"),
+    ] {
+        let stock = run_stock(&engine, script);
+        assert_eq!(stock.result.as_deref(), Ok(expected), "{script}");
+        assert_eq!(run_vm(&engine, script), stock, "{script}");
+    }
+}
+
 #[test]
 fn vm_agrees_with_rhai() {
     let engine = corpus::engine();
