@@ -71,7 +71,7 @@ impl Engine {
     pub fn parse_json(&self, json: impl AsRef<str>, has_null: bool) -> RhaiResultOf<Map> {
         let scripts = [json.as_ref()];
 
-        let (stream, tokenizer_control) = self.lex_raw(
+        let (mut stream, tokenizer_control) = self.lex_raw(
             &scripts,
             Some(if has_null {
                 &|token, _, _| map_json_token(token, true)
@@ -79,6 +79,7 @@ impl Engine {
                 &|token, _, _| map_json_token(token, false)
             }),
         );
+        stream.state.is_json = true;
 
         let ast = {
             let input = &mut stream.peekable();
