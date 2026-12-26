@@ -1035,7 +1035,11 @@ impl Lowering {
                     let slot = self.slots.depth() - index.get();
                     let slot =
                         u16::try_from(slot).expect("slot index is within the compiler's range");
-                    self.emit(Op::StoreLocal { slot, is_const });
+                    self.emit(Op::StoreLocal {
+                        slot,
+                        is_const,
+                        is_global: is_const && self.level == 0,
+                    });
                     slot
                 } else {
                     let name = self.push_name(ident.name.clone());
