@@ -185,6 +185,8 @@ pub mod tag {
     pub const CUSTOM_SYNTAX: u8 = 0x4a;
     /// [`Op::DeclareLocal`](super::Op::DeclareLocal) for a global-level constant.
     pub const DECLARE_GLOBAL_CONST: u8 = 0x4b;
+    /// [`Op::StoreLocal`](super::Op::StoreLocal) as a global-level constant.
+    pub const STORE_GLOBAL_CONST: u8 = 0x4c;
     /// [`Op::ExportLocal`](super::Op::ExportLocal).
     pub const EXPORT_LOCAL: u8 = 0x4d;
     /// [`Op::ExportNamed`](super::Op::ExportNamed).
@@ -256,6 +258,7 @@ static WIDTHS: [u8; 256] = {
     widths[tag::LOAD_NAMED as usize] = 3;
     widths[tag::STORE_LOCAL as usize] = 3;
     widths[tag::STORE_CONST as usize] = 3;
+    widths[tag::STORE_GLOBAL_CONST as usize] = 3;
 
     widths[tag::DECLARE_LOCAL as usize] = 3;
     widths[tag::DECLARE_CONST as usize] = 3;
@@ -413,9 +416,17 @@ pub fn assemble(ops: &[Op]) -> Result<(Vec<u8>, Vec<u32>), AssembleError> {
                 code.push(tag::LOAD_LOCAL);
                 code.extend_from_slice(&slot.to_le_bytes());
             }
-            Op::StoreLocal { slot, is_const } => {
+            Op::StoreLocal {
+                slot,
+                is_const,
+                is_global,
+            } => {
                 code.push(if *is_const {
-                    tag::STORE_CONST
+                    if *is_global {
+                        tag::STORE_GLOBAL_CONST
+                    } else {
+                        tag::STORE_CONST
+                    }
                 } else {
                     tag::STORE_LOCAL
                 });
@@ -896,10 +907,17 @@ pub fn decode(code: &[u8], at: usize) -> Option<Op> {
         tag::STORE_LOCAL => Op::StoreLocal {
             slot: small(1)?,
             is_const: false,
+            is_global: false,
         },
         tag::STORE_CONST => Op::StoreLocal {
             slot: small(1)?,
             is_const: true,
+            is_global: false,
+        },
+        tag::STORE_GLOBAL_CONST => Op::StoreLocal {
+            slot: small(1)?,
+            is_const: true,
+            is_global: true,
         },
         tag::EXPORT_LOCAL => Op::ExportLocal {
             slot: small(1)?,
@@ -1152,10 +1170,17 @@ mod tests {
             Op::StoreLocal {
                 slot: 4,
                 is_const: false,
+                is_global: false,
             },
             Op::StoreLocal {
                 slot: 4,
                 is_const: true,
+                is_global: false,
+            },
+            Op::StoreLocal {
+                slot: 4,
+                is_const: true,
+                is_global: true,
             },
             Op::AssignLocal {
                 slot: 1,
