@@ -359,6 +359,9 @@ fn applies_to_this_build(name: &str) -> bool {
                 | "error_property_on_a_variable"
                 | "error_this_is_not_inherited"
                 | "fn_mutating_method"
+                | "fn_ptr_bare_name_call"
+                | "fn_ptr_bare_name_curried"
+                | "fn_ptr_bare_name_with_eval"
                 | "fn_ptr_call"
                 | "fn_ptr_curried"
                 | "fn_ptr_from_dynamic_name"
@@ -602,6 +605,11 @@ pub const CASES: &[Case] = &[
     // In a block for the same reason the closure cases are: what the pointer
     // *does* matches, what it renders as does not.
     case("fn_ptr_call", "fn triple(x) { x * 3 } let r = 0; { let f = Fn(\"triple\"); r = f.call(4); } r"),
+    // The bare name of a script function is a pointer to it.
+    case("fn_ptr_bare_name_call", "fn triple(x) { x * 3 } triple.call(4)"),
+    case("fn_ptr_bare_name_curried", "fn add(a, b) { a + b } fn run() { add.curry(10).call(5) } run()"),
+    // `eval` keeps the function out of the compiled ones.
+    case("fn_ptr_bare_name_with_eval", "fn f() { let x = 1; eval(\"x + 41\") } let r = f.call(); { let g = f; r += g.call(); } r"),
     // The same through a name that is not a constant, so Rhai's optimizer
     // cannot fold it into a pointer carrying an environment.
     case("fn_ptr_from_dynamic_name", "fn triple(x) { x * 3 } let n = \"trip\" + \"le\"; let f = Fn(n); f.call(4)"),
