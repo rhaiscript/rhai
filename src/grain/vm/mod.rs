@@ -273,6 +273,26 @@ fn unwind_exit(result: RhaiResult) -> RhaiResult {
     })
 }
 
+/// A [function pointer][crate::FnPtr] to the script function called `name`, if there is one,
+/// compiled or left for Rhai to interpret.
+fn script_fn_ptr(program: &Program, name: &str) -> Option<Dynamic> {
+    let found = program
+        .functions()
+        .iter()
+        .any(|f| program.name(f.name) == Some(name));
+    #[cfg(not(feature = "no_function"))]
+    let found = found
+        || program
+            .lib()
+            .and_then(|lib| lib.get_script_fn_named(name, None))
+            .is_some();
+
+    found
+        .then(|| FnPtr::new(name).ok())
+        .flatten()
+        .map(Into::into)
+}
+
 fn missing(name: &str, pos: Position) -> Box<EvalAltResult> {
     Box::new(EvalAltResult::ErrorVariableNotFound(name.to_string(), pos))
 }
@@ -1205,9 +1225,10 @@ impl<'e> Vm<'e> {
     ///
     /// The search is `load_named`'s and the order is observable: a resolver
     /// registered with `Engine::on_var` sees the name before the scope does,
-    /// and a name in no scope is looked for among the global modules before it
-    /// is reported missing. It runs exactly once — a chain is one instruction,
-    /// so unlike [`Op::CallRef`] there is nothing to resolve twice.
+    /// and a name in no scope is looked for among the global modules and then the
+    /// script functions before it is reported missing. It runs exactly once: a
+    /// chain is one instruction, so unlike [`Op::CallRef`] there is nothing to
+    /// resolve twice.
     ///
     /// [`EvalAltResult::ErrorVariableNotFound`] is reported against the *variable*,
     /// which is why [`Root::Named`] carries a position of its own.
@@ -1282,6 +1303,7 @@ impl<'e> Vm<'e> {
                     .global_modules
                     .iter()
                     .find_map(|module| module.get_var(name))
+                    .or_else(|| script_fn_ptr(program, name))
                     .map(|value| ChainRoot {
                         value: RootValue::Detached(value),
                         pos: var_pos,
@@ -2111,7 +2133,7 @@ impl<'e> Vm<'e> {
     /// 1) a var resolver registered with `Engine::on_var`
     /// 2) a var in the scope
     /// 3) a constant var among global modules
-    /// 4) this [`Program`]'s compiled function table (as a [function pointer][crate::FnPtr])
+    /// 4) this [`Program`]'s script functions (as a [function pointer][crate::FnPtr])
     ///
     /// `flatten` is what the two reads differ by, and only for a scope entry:
     /// a value position wants what a shared cell contains, and a capture wants
@@ -2151,18 +2173,8 @@ impl<'e> Vm<'e> {
             return Ok(value);
         }
 
-        // A compiled function.
-        if let Some(value) = program
-            .functions()
-            .iter()
-            .any(|f| program.name(f.name) == Some(name))
-            .then(|| FnPtr::new(name).ok())
-            .flatten()
-        {
-            return Ok(value.into());
-        }
-
-        Err(missing(name, pos))
+        // A script function.
+        script_fn_ptr(program, name).ok_or_else(|| missing(name, pos))
     }
 
     /// Push the value of a namespace-qualified variable (`ns::bar`).
