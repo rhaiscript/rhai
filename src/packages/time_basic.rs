@@ -120,6 +120,11 @@ mod time_functions {
     pub mod float_functions {
         #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
         fn add_impl(timestamp: Instant, seconds: FLOAT) -> RhaiResultOf<Instant> {
+            if seconds.is_nan() {
+                return Err(make_arithmetic_err(
+                    "Cannot add NaN second(s) to a timestamp",
+                ));
+            }
             if seconds < 0.0 {
                 return subtract_impl(timestamp, -seconds);
             }
@@ -144,6 +149,11 @@ mod time_functions {
         }
         #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
         fn subtract_impl(timestamp: Instant, seconds: FLOAT) -> RhaiResultOf<Instant> {
+            if seconds.is_nan() {
+                return Err(make_arithmetic_err(
+                    "Cannot subtract NaN second(s) from a timestamp",
+                ));
+            }
             if seconds < 0.0 {
                 return add_impl(timestamp, -seconds);
             }
