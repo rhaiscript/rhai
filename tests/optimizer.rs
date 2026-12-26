@@ -2,7 +2,7 @@
 #[cfg(not(feature = "no_module"))]
 #[cfg(not(feature = "no_object"))]
 use rhai::{module_resolvers::StaticModuleResolver, Map, Module, Shared};
-use rhai::{Engine, FuncRegistration, OptimizationLevel, Scope, INT};
+use rhai::{Dynamic, Engine, EvalAltResult, FuncRegistration, OptimizationLevel, Scope, INT};
 
 #[test]
 fn test_optimizer() {
@@ -285,9 +285,17 @@ fn test_optimizer_module_constant_map() {
         // The script's own constant is not affected
         assert_eq!(engine.eval::<INT>(r#"const K = #{x: 1}; import "inner" as m; K.x + m::K.x"#).unwrap(), 43, "{level:?}");
 
-        // A script with no functions only finds `global::K` because the optimizer replaces it
-        if level != OptimizationLevel::None {
-            assert_eq!(engine.eval::<INT>("const K = #{x: 42}; global::K.x").unwrap(), 42, "{level:?}");
+        #[cfg(not(feature = "no_function"))]
+        assert_eq!(engine.eval::<INT>("const K = #{x: 42}; fn get() { global::K.x } get()").unwrap(), 42, "{level:?}");
+
+        // `global` can also be a module
+        engine.register_static_module("global", inner.clone());
+        for script in [
+            "const K = #{x: 1}; global::K.x",
+            #[cfg(not(feature = "no_index"))]
+            r#"const K = #{x: 1}; global::K["x"]"#,
+        ] {
+            assert_eq!(engine.eval::<INT>(script).unwrap(), 42, "{script} ({level:?})");
         }
     }
 }
@@ -491,5 +499,41 @@ fn test_optimizer_catch_var_shadows_constant() {
 
         let ast = engine.compile_with_scope(&scope, "let r = 0; try { throw 1 } catch (x) { r = x } r + x").unwrap();
         assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 11, "{level:?}");
+    }
+}
+
+#[test]
+fn test_optimizer_logical_operand_type_check() {
+    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+        let mut engine = Engine::new();
+        engine.set_optimization_level(level);
+
+        for script in [
+            "let x = 42; x && true",
+            "let x = 42; true && x",
+            "let x = 42; x || false",
+            "let x = 42; false || x",
+            "let x = 42; true && (false || x)",
+            "const ON = true; let x = 42; let y = ON && x; y",
+            "const X = 42; X && false",
+            "const X = 42; X || true",
+            #[cfg(not(feature = "no_function"))]
+            "fn f() { 42 } true && f()",
+        ] {
+            assert!(matches!(*engine.eval::<Dynamic>(script).unwrap_err(), EvalAltResult::ErrorMismatchDataType(..)), "{level:?}: {script}");
+
+            #[cfg(feature = "grain")]
+            {
+                let ast = engine.compile(script).unwrap();
+                let program = rhai::grain::Compiler::new().compile(&ast);
+                let err = rhai::grain::Vm::new(&engine).eval_with_scope(&mut Scope::new(), &program).unwrap_err();
+                assert!(matches!(*err, EvalAltResult::ErrorMismatchDataType(..)), "Grain, {level:?}: {script}");
+            }
+        }
+
+        for script in ["let x = true; x && true", "let x = true; false || x", "let x = 42; true && x == 42", "let x = true; true && (false || (true && x))"] {
+            assert!(engine.eval::<bool>(script).unwrap(), "{level:?}: {script}");
+        }
+        assert!(!engine.eval::<bool>("let x = false; true && x").unwrap(), "{level:?}");
     }
 }

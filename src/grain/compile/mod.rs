@@ -352,6 +352,10 @@ struct Lowering {
     /// throws the whole lowering away and starts again as one fragment — so
     /// instructions emitted after it are discarded rather than run.
     defeated: bool,
+    /// The scope depth a `return` goes back to, which is where the current
+    /// top-level statement started. `None` in a function body, whose scope is
+    /// discarded whole.
+    return_depth: Option<usize>,
 }
 
 impl Lowering {
@@ -373,6 +377,7 @@ impl Lowering {
             if keeps_scope {
                 self.emit(Op::Checkpoint);
             }
+            self.return_depth = keeps_scope.then(|| self.slots.depth());
             match self.statement(stmt) {
                 Lowered::Defeated => return false,
                 // A statement's value is only the program's value if it is the
@@ -385,6 +390,7 @@ impl Lowering {
         if keeps_scope {
             self.emit(Op::Checkpoint);
         }
+        self.return_depth = keeps_scope.then(|| self.slots.depth());
         match self.statement(last) {
             Lowered::Defeated => return false,
             // [`Op::Return`] takes the frame's value off the stack, so the unit
@@ -1598,6 +1604,12 @@ impl Lowering {
                 match value {
                     Some(expr) => self.expression(expr),
                     None => self.emit(Op::Unit),
+                }
+                // Drop what the enclosing blocks declared, as leaving them
+                // normally would, or it stays behind in the caller's scope.
+                if let Some(depth) = self.return_depth.filter(|&d| d < self.slots.depth()) {
+                    let depth = u16::try_from(depth).expect("slot count is bounded");
+                    self.emit(Op::UnwindTo(depth));
                 }
                 self.emit(Op::Return);
                 Lowered::Empty
