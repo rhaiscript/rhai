@@ -772,23 +772,24 @@ impl Stmt {
         match self {
             Self::Var(..) => true,
 
-            Self::Expr(e) => match &**e {
-                Expr::Stmt(s) => s.iter().all(Self::is_block_dependent),
-                #[cfg(not(feature = "no_module"))]
-                Expr::FnCall(x, ..) if x.is_qualified() => false,
-                Expr::FnCall(x, ..) => x.name == KEYWORD_EVAL,
-                _ => false,
-            },
-
-            #[cfg(not(feature = "no_module"))]
-            Self::FnCall(x, ..) if x.is_qualified() => false,
-
-            Self::FnCall(x, ..) => x.name == KEYWORD_EVAL,
-
             #[cfg(not(feature = "no_module"))]
             Self::Import(..) | Self::Export(..) => true,
 
-            _ => false,
+            Self::Expr(e) if matches!(&**e, Expr::Stmt(s) if s.iter().all(Self::is_block_dependent)) => {
+                true
+            }
+
+            // An `eval` may define variables even when it is nested inside the statement
+            _ => !self.walk(&mut Vec::new(), &mut |path| match path.last() {
+                Some(ASTNode::Expr(Expr::FnCall(x, ..)) | ASTNode::Stmt(Self::FnCall(x, ..))) => {
+                    #[cfg(not(feature = "no_module"))]
+                    if x.is_qualified() {
+                        return true;
+                    }
+                    x.name != KEYWORD_EVAL
+                }
+                _ => true,
+            }),
         }
     }
     /// Is this statement _pure_ within the containing block?
