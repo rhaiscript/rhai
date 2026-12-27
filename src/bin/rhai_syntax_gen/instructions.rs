@@ -4,7 +4,6 @@
 // index GRAPH. An instruction describes grammar structure, not a Rhai
 // expression: marker inputs are still parsed entirely by Rhai.
 
-#[allow(dead_code)]
 #[derive(Debug)]
 enum Instruction<Text, Edges> {
     /// Ask Rhai for a token or marker from the token table, then advance.
@@ -65,23 +64,6 @@ enum Instruction<Text, Edges> {
         /// Index into the generated rule/handler table.
         owner: usize,
     },
-}
-
-impl<Text, Edges: AsRef<[usize]>> Instruction<Text, Edges> {
-    /// State-independent, non-consuming edges. Repeat edges also consume no
-    /// segment, but require a counter stack and are handled by each interpreter.
-    fn epsilon(&self) -> Option<&[usize]> {
-        match self {
-            Self::Fork { children } => Some(children.as_ref()),
-            Self::Open { next } | Self::Close { next, .. } | Self::Branch { next, .. } => {
-                Some(core::slice::from_ref(next))
-            }
-            Self::Token { .. }
-            | Self::Accept { .. }
-            | Self::RepeatStart { .. }
-            | Self::RepeatEnd { .. } => None,
-        }
-    }
 }
 
 fn marker(token: &str) -> bool {

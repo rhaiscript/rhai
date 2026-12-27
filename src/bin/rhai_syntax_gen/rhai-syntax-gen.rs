@@ -97,7 +97,7 @@ fn rust_identifier(name: &str) -> String {
         previous = Some(ch);
     }
     if value.is_empty() {
-        "_rule".to_string()
+        "symbol_rule".to_string()
     } else if value.chars().next().unwrap().is_ascii_digit() {
         format!("rule_{value}")
     } else {
@@ -780,6 +780,7 @@ mod tests {
             ("URL", "url"),
             ("HTTP2Server", "http2_server"),
             ("user_read", "user_read"),
+            ("@", "symbol_rule"),
         ] {
             assert_eq!(rust_identifier(input), expected);
         }
@@ -801,14 +802,30 @@ mod tests {
             error.contains("same Rust identifier `user_read`"),
             "{error}"
         );
-        let error = generate(
+        let collision = generate(
             "ReadCommand = 'other'\nUserRead = 'readCommand' 'user'\nHTTPServer = 'readCommand' 'http'",
         )
-        .unwrap_err();
-        assert!(
-            error.contains("conflicts with generated registration name `read_command`"),
-            "{error}"
-        );
+        .unwrap();
+        assert!(collision.source.contains("pub fn register_read_command<"));
+        assert!(collision
+            .source
+            .contains("pub fn register_read_command_keyword<"));
+
+        let collision = generate("Rule = 'rule'\nRuleA = '@' 'a'\nRuleB = '@' 'b'").unwrap();
+        assert!(collision.source.contains("pub fn register_rule<"));
+        assert!(collision.source.contains("pub fn register_symbol_rule<"));
+
+        let collision = generate(
+            "SymbolRule = 'named'\n\
+             SymbolRuleKeyword = 'named_keyword'\n\
+             RuleA = '@' 'a'\n\
+             RuleB = '@' 'b'",
+        )
+        .unwrap();
+        assert!(collision.source.contains("pub fn register_symbol_rule<"));
+        assert!(collision
+            .source
+            .contains("pub fn register_symbol_rule_keyword_2<"));
     }
 
     #[test]

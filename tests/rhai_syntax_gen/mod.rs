@@ -77,6 +77,36 @@ fn cli_generates_deterministic_rust_and_accepts_check_mode() {
 }
 
 #[test]
+fn generated_code_omits_unused_raw_parser_and_allows_large_combined_registration() {
+    let grammar = temp_path("large-combined.ungram");
+    let source = (b'A'..=b'H')
+        .map(|name| format!("Rule{} = '@' '{}'\n", name as char, (name as char).to_ascii_lowercase()))
+        .collect::<String>();
+    std::fs::write(&grammar, source).unwrap();
+
+    let result = run(&["--grammar", grammar.to_str().unwrap()]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let generated = String::from_utf8(result.stdout).unwrap();
+    assert!(generated.contains("#[allow(clippy::too_many_arguments)]\npub fn register_symbol_rule"));
+    assert!(generated.contains("#[allow(clippy::too_many_arguments)]"));
+    assert!(!generated.contains("#[allow(non_snake_case)]"));
+    assert!(generated.contains("pub fn register_symbol_rule"));
+    assert!(!generated.contains("struct RawProgress"));
+    assert!(!generated.contains("fn syntax_raw_parser"));
+    assert!(!generated.contains("fn advance("));
+
+    std::fs::write(&grammar, "Raw = 'raw' '$raw$'\n").unwrap();
+    let result = run(&["--grammar", grammar.to_str().unwrap()]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let generated = String::from_utf8(result.stdout).unwrap();
+    assert!(generated.contains("fn syntax_raw_parser"));
+    assert!(!generated.contains("fn syntax_parser"));
+    assert!(!generated.contains("fn select("));
+
+    remove(&grammar);
+}
+
+#[test]
 fn cli_rejects_malformed_and_unsupported_grammars() {
     let malformed = temp_path("malformed.ungram");
     std::fs::write(&malformed, "Query = 'find' ('a'?)*").unwrap();
@@ -213,6 +243,7 @@ fn cli_rejects_invalid_rhai_crate_identifier() {
 fn expanded_fixture_regenerates_without_changes() {
     let grammar = Path::new("tests").join("rhai_syntax_gen").join("rhai-syntax-gen-example.ungram");
     let output = Path::new("tests").join("rhai_syntax_gen").join("rhai-syntax-gen-example.generated");
+    assert!(!include_str!("rhai-syntax-gen-example.generated").contains(".map_or("));
     let result = run(&["--grammar", grammar.to_str().unwrap(), "--output", output.to_str().unwrap(), "--check"]);
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
 }
