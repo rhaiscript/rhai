@@ -264,6 +264,21 @@ fn place<'a>(
     })
 }
 
+/// Return an error if the value read from a variable is held for write, by a method call
+/// on that variable that is still running.
+///
+/// Reading it is a data race then, as in Rhai. Flattening it all the same yields the
+/// shared cell itself, which nothing down the line expects.
+///
+/// It takes a reference because moving the value through slows down every variable read.
+#[inline(always)]
+fn ensure_no_data_race(value: &Dynamic, pos: impl FnOnce() -> Position) -> RhaiResultOf<()> {
+    if is_shared!(*value) && value.read_lock::<Dynamic>().is_none() {
+        return Err(Box::new(EvalAltResult::ErrorDataRace(String::new(), pos())));
+    }
+    Ok(())
+}
+
 /// Turn the two control-flow errors (`return` and `exit`) back into the value
 /// they carry.
 fn unwind_exit(result: RhaiResult) -> RhaiResult {
@@ -2156,11 +2171,13 @@ impl<'e> Vm<'e> {
 
         // Search in scope.
         if let Some(value) = scope.get(name) {
-            return Ok(if flatten {
+            let value = if flatten {
                 value.flatten_clone()
             } else {
                 value.clone()
-            });
+            };
+            ensure_no_data_race(&value, || pos)?;
+            return Ok(value);
         }
 
         // A constant a host published with `Module::set_var`.
@@ -2923,6 +2940,7 @@ impl<'e> Vm<'e> {
             // it is exactly the value Rhai would pass.
             if let Site::Slot(index) = at {
                 let value = scope.get_mut_by_index(index).flatten_clone();
+                ensure_no_data_race(&value, || pos)?;
                 self.stack.insert(first, value);
             }
             let value = match namespace {
@@ -3900,8 +3918,9 @@ impl<'e> Vm<'e> {
                     // Reads clone out, matching how Rhai's own variable reads
                     // leave the scope entry alone, and flattening any shared cell
                     // the way a read should.
-                    self.stack
-                        .push(scope.get_mut_by_index(index).flatten_clone());
+                    let value = scope.get_mut_by_index(index).flatten_clone();
+                    ensure_no_data_race(&value, &pos)?;
+                    self.stack.push(value);
                 }
 
                 code::tag::STORE_LOCAL | code::tag::STORE_CONST => {
@@ -4682,7 +4701,9 @@ impl<'e> Vm<'e> {
                     }
                     // Cloned, not flattened: cloning a shared `Dynamic` clones
                     // the `Rc`, which is the capture.
-                    self.stack.push(scope.get_mut_by_index(index).clone());
+                    let value = scope.get_mut_by_index(index).clone();
+                    ensure_no_data_race(&value, &pos)?;
+                    self.stack.push(value);
                 }
 
                 // Emitted only for a closure capture, which cannot be parsed
