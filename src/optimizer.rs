@@ -892,11 +892,12 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
 
         // expr(func())
         Stmt::Expr(expr) if matches!(**expr, Expr::FnCall(..)) => {
-            state.set_dirty();
             match expr.take() {
                 Expr::FnCall(x, pos) => *stmt = Stmt::FnCall(x, pos),
                 _ => unreachable!(),
             }
+            // Optimize it now, since an `eval` stops constants propagation for the statements after it
+            optimize_stmt(stmt, state, preserve_result);
         }
 
         Stmt::Expr(expr) => optimize_expr(expr, state, false),
@@ -979,7 +980,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
     match expr {
         // {}
         Expr::Stmt(x) if x.is_empty() => { state.set_dirty(); *expr = Expr::Unit(x.position()) }
-        Expr::Stmt(x) if x.len() == 1 && matches!(x.statements()[0], Stmt::Expr(..)) => {
+        Expr::Stmt(x) if x.len() == 1 && matches!(x.statements()[0], Stmt::Expr(..)) && !x.statements()[0].is_block_dependent() => {
             state.set_dirty();
             match x.take_statements().remove(0) {
                 Stmt::Expr(mut e) => {

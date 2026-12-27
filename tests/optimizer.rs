@@ -537,3 +537,23 @@ fn test_optimizer_logical_operand_type_check() {
         assert!(!engine.eval::<bool>("let x = false; true && x").unwrap(), "{level:?}");
     }
 }
+
+#[test]
+fn test_optimizer_stops_constants_propagation_after_eval() {
+    let mut engine = Engine::new();
+
+    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+        engine.set_optimization_level(level);
+
+        for (script, expected) in [
+            (r#"const X = 1; eval("let X = 5;"); X"#, 5),
+            (r#"const X = 1; let y = { eval("let X = 5;"); X }; y * 10 + X"#, 51),
+            // Variables declared by an `eval` stay inside its block
+            (r#"const X = 1; let y = { eval("let X = 5; 3") }; X * 10 + y"#, 13),
+            (r#"const X = 1; let y = 7; switch y { 7 => eval("let X = 5;"), _ => () } X"#, 1),
+            (r#"let x = 1; if true { type_of(eval("let x = 5;")); } x"#, 1),
+        ] {
+            assert_eq!(engine.eval::<INT>(script).unwrap(), expected, "{level:?}: {script}");
+        }
+    }
+}
