@@ -133,3 +133,18 @@ fn test_sleep_float_out_of_range() {
     engine.run("sleep(0.0/0.0)").unwrap();
     engine.run("sleep(1.0/0.0)").unwrap();
 }
+
+#[test]
+#[cfg(not(feature = "no_float"))]
+fn test_timestamp_nan_arithmetic_is_error() {
+    let engine = Engine::new();
+
+    for script in [
+        "let time = timestamp(); time + (0.0 / 0.0)",
+        "let time = timestamp(); time - (0.0 / 0.0)",
+        "let time = timestamp(); time += 0.0 / 0.0; time",
+        "let time = timestamp(); time -= 0.0 / 0.0; time",
+    ] {
+        assert!(engine.eval::<rhai::Dynamic>(script).is_err(), "{script}");
+    }
+}
