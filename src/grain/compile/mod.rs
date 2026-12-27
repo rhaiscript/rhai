@@ -1038,6 +1038,9 @@ impl Lowering {
                     if is_const && self.level == 0 {
                         // Declare the constant again to update the global module,
                         // then move its value from the new entry into the reused one.
+                        //
+                        // This is a temporary fix. The next breaking version should
+                        // fix this properly.
                         let name = self.push_name(ident.name.clone());
                         self.emit(Op::DeclareLocal {
                             name,
