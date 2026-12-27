@@ -74,6 +74,14 @@ pub struct GlobalRuntimeState {
     #[cfg(not(feature = "no_module"))]
     #[cfg(not(feature = "no_function"))]
     pub constants: Option<SharedGlobalConstants>,
+    /// Constants of the calling scripts, outermost first, each with the length of `lib` when it
+    /// made the call.
+    #[cfg(not(feature = "no_module"))]
+    #[cfg(not(feature = "no_function"))]
+    pub(crate) callers: crate::ThinVec<(
+        usize,
+        Option<crate::Shared<crate::func::EncapsulatedEnviron>>,
+    )>,
     /// Where a Grain program failed, innermost frame first.
     #[cfg(feature = "grain")]
     pub(crate) grain_faults: Option<crate::Shared<crate::Locked<Vec<crate::grain::Fault>>>>,
@@ -111,6 +119,9 @@ impl Engine {
             #[cfg(not(feature = "no_module"))]
             #[cfg(not(feature = "no_function"))]
             constants: None,
+            #[cfg(not(feature = "no_module"))]
+            #[cfg(not(feature = "no_function"))]
+            callers: crate::ThinVec::new(),
 
             #[cfg(feature = "grain")]
             grain_faults: None,
@@ -148,6 +159,9 @@ impl Clone for GlobalRuntimeState {
             #[cfg(not(feature = "no_module"))]
             #[cfg(not(feature = "no_function"))]
             constants: self.constants.clone(),
+            #[cfg(not(feature = "no_module"))]
+            #[cfg(not(feature = "no_function"))]
+            callers: self.callers.clone(),
 
             #[cfg(feature = "grain")]
             grain_faults: self.grain_faults.clone(),
@@ -244,6 +258,19 @@ impl GlobalRuntimeState {
         &self,
     ) -> impl Iterator<Item = (&ImmutableString, &crate::SharedModule)> {
         self.imports.iter().zip(self.modules.iter())
+    }
+    /// Get the constants of the innermost script that defines a function, if it is a calling script
+    /// instead of the current one.
+    #[cfg(not(feature = "no_module"))]
+    #[cfg(not(feature = "no_function"))]
+    pub(crate) fn caller_constants(
+        &self,
+        hash_script: u64,
+    ) -> Option<&crate::Shared<crate::func::EncapsulatedEnviron>> {
+        self.callers.first()?;
+        let index = self.lib.iter().rposition(|m| m.contains_fn(hash_script))?;
+        let (_, env) = self.callers.iter().find(|(len, _)| index < *len)?;
+        env.as_ref()
     }
     /// Can the particular function with [`Dynamic`] parameter(s) exist in the stack of
     /// globally-imported [modules][crate::Module]?

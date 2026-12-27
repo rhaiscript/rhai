@@ -571,6 +571,83 @@ fn test_module_environ() {
 }
 
 #[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_closure"))]
+#[cfg(not(feature = "no_index"))]
+#[cfg(not(feature = "no_object"))]
+#[test]
+fn test_module_callback_keeps_constants() {
+    let mut engine = Engine::new();
+
+    let mut resolver = StaticModuleResolver::new();
+    let ast = engine.compile("const VAR = -1; fn run(f) { f.call() }").unwrap();
+    resolver.insert("inner", Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap());
+    engine.set_module_resolver(resolver.clone());
+
+    let ast = engine
+        .compile(
+            r#"
+                import "inner" as inner;
+
+                const VAR = 0;
+                fn own() { global::VAR + 5 }
+                fn id(f) { f }
+                fn run(f) { f.call() }
+                fn run_with(f, n) { f.call(n) }
+                fn run_first(a) { a[0].call() }
+                fn run_own(f) { f.call(own) }
+                fn map_same() { [1].map(same) }
+                fn same(n) { global::VAR + n }
+                fn run_same(f) { f.call(same) }
+                fn run_inner(f) { inner::run(f) }
+                fn run_own_inner() { inner::run(own) }
+            "#,
+        )
+        .unwrap();
+    resolver.insert("m", Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap());
+    engine.set_module_resolver(resolver);
+
+    for (script, expected) in [
+        ("m::run(get)", 42),
+        ("m::run(Fn(\"get\"))", 42),
+        ("m::run(add.curry(1))", 43),
+        ("m::run_first([get])", 42),
+        // Different number of parameters
+        ("m::run(get) + m::run_with(get, 1)", 85),
+        // Functions of the module keep its constants
+        ("m::run_own(apply)", 5),
+        ("m::run_own(|f| f.call())", 5),
+        ("m::map_same()[0]", 1),
+        ("m::run_same(apply_one)", 1),
+        // Function pointer that comes back
+        ("m::id(get).call()", 42),
+        // Nested modules
+        ("m::run_inner(get)", 42),
+        ("m::run_own_inner()", 5),
+    ] {
+        let script = format!(
+            r#"
+                import "m" as m;
+
+                const VAR = 42;
+
+                fn get() {{ global::VAR }}
+                fn get(n) {{ global::VAR + n }}
+                fn add(n) {{ global::VAR + n }}
+                fn same(n) {{ global::VAR + n }}
+                fn apply(f) {{ f.call() }}
+                fn apply_one(f) {{ f.call(1) }}
+
+                {script}
+            "#
+        );
+        assert_eq!(engine.eval::<INT>(&script).unwrap(), expected, "{script}");
+    }
+
+    // Constant defined after the function pointer is passed
+    assert_eq!(engine.eval::<INT>(r#"import "m" as m; fn get() { global::VAR } let f = m::id(get); const VAR = 42; f.call()"#).unwrap(), 42);
+}
+
+#[cfg(not(feature = "no_function"))]
 #[test]
 fn test_module_closure_keeps_imports() {
     let mut engine = Engine::new();

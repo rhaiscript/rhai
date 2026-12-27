@@ -394,6 +394,19 @@ impl Engine {
             },
         );
 
+        // Functions of the caller may be called back, so keep its constants
+        #[cfg(not(feature = "no_module"))]
+        if let Some(ref constants) = orig_constants {
+            let env = constants.clone().map(|constants| {
+                crate::Shared::new(EncapsulatedEnviron {
+                    lib: crate::StaticVec::new_const(),
+                    imports: crate::ThinVec::new(),
+                    constants: Some(constants),
+                })
+            });
+            global.callers.push((orig_lib_len, env));
+        }
+
         let mut _arg_slots = 0;
 
         // Evaluate the function
@@ -557,6 +570,7 @@ impl Engine {
         #[cfg(not(feature = "no_module"))]
         if let Some(constants) = orig_constants {
             global.constants = constants;
+            global.callers.pop();
         }
 
         // Restore state
