@@ -509,20 +509,24 @@ impl ExportedFn {
         //
         // 1a. Do not allow non-returning raw functions.
         //
-        if params.return_raw.is_some() && self.return_type().is_none() {
-            return Err(syn::Error::new(
-                params.return_raw.unwrap(),
-                "functions marked with 'return_raw' must return Result<T, Box<EvalAltResult>>",
-            ));
+        if let Some(span) = params.return_raw.as_ref() {
+            if self.return_type().is_none() {
+                return Err(syn::Error::new(
+                    *span,
+                    "functions marked with 'return_raw' must return Result<T, Box<EvalAltResult>>",
+                ));
+            }
         }
 
         // 1b. Do not allow non-method pure functions.
         //
-        if params.pure.is_some() && !self.mutable_receiver() {
-            return Err(syn::Error::new(
-                params.pure.unwrap(),
-                "'pure' is not necessary on functions without a &mut first parameter",
-            ));
+        if let Some(span) = params.pure.as_ref() {
+            if !self.mutable_receiver() {
+                return Err(syn::Error::new(
+                    *span,
+                    "'pure' is not necessary on functions without a &mut first parameter",
+                ));
+            }
         }
 
         match params.special {

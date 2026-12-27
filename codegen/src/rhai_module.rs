@@ -26,6 +26,7 @@ pub struct ExportedType {
     pub comments: Vec<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn generate_body(
     doc: &str,
     fns: &mut [ExportedFn],

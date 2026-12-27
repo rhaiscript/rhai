@@ -1,9 +1,14 @@
+// Rhai's derive macros and plugin macros intentionally use different Syn major versions.
+#![allow(clippy::multiple_crate_versions)]
+
 #[test]
 fn custom_root_test() {
     #[derive(Clone, oldrhai::CustomType)]
     #[rhai_type(name = "MyBar", extra = Self::build_extra, root=oldrhai)]
     pub struct Bar(
-        #[rhai_type(skip)] f32,
+        #[allow(dead_code)]
+        #[rhai_type(skip)]
+        f32,
         u32,
         #[rhai_type(name = "boo", readonly)] String,
         Vec<u32>,
