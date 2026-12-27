@@ -1517,89 +1517,89 @@ impl Dynamic {
         }
 
         if TypeId::of::<T>() == TypeId::of::<Self>() {
-            return Ok(reify! { self => !!! T });
+            return Ok(reify! { self => T });
         }
         if TypeId::of::<T>() == TypeId::of::<()>() {
             return match self.0 {
-                Union::Unit(..) => Ok(reify! { () => !!! T }),
+                Union::Unit(..) => Ok(reify! { () => T }),
                 _ => Err(self),
             };
         }
         if TypeId::of::<T>() == TypeId::of::<INT>() {
             return match self.0 {
-                Union::Int(n, ..) => Ok(reify! { n => !!! T }),
+                Union::Int(n, ..) => Ok(reify! { n => T }),
                 _ => Err(self),
             };
         }
         #[cfg(not(feature = "no_float"))]
         if TypeId::of::<T>() == TypeId::of::<crate::FLOAT>() {
             return match self.0 {
-                Union::Float(v, ..) => Ok(reify! { *v => !!! T }),
+                Union::Float(v, ..) => Ok(reify! { *v => T }),
                 _ => Err(self),
             };
         }
         #[cfg(feature = "decimal")]
         if TypeId::of::<T>() == TypeId::of::<rust_decimal::Decimal>() {
             return match self.0 {
-                Union::Decimal(v, ..) => Ok(reify! { *v => !!! T }),
+                Union::Decimal(v, ..) => Ok(reify! { *v => T }),
                 _ => Err(self),
             };
         }
         if TypeId::of::<T>() == TypeId::of::<bool>() {
             return match self.0 {
-                Union::Bool(b, ..) => Ok(reify! { b => !!! T }),
+                Union::Bool(b, ..) => Ok(reify! { b => T }),
                 _ => Err(self),
             };
         }
         if TypeId::of::<T>() == TypeId::of::<ImmutableString>() {
             return match self.0 {
-                Union::Str(s, ..) => Ok(reify! { s => !!! T }),
+                Union::Str(s, ..) => Ok(reify! { s => T }),
                 _ => Err(self),
             };
         }
         if TypeId::of::<T>() == TypeId::of::<String>() {
             return match self.0 {
-                Union::Str(s, ..) => Ok(reify! { s.to_string() => !!! T }),
+                Union::Str(s, ..) => Ok(reify! { s.to_string() => T }),
                 _ => Err(self),
             };
         }
         if TypeId::of::<T>() == TypeId::of::<char>() {
             return match self.0 {
-                Union::Char(c, ..) => Ok(reify! { c => !!! T }),
+                Union::Char(c, ..) => Ok(reify! { c => T }),
                 _ => Err(self),
             };
         }
         #[cfg(not(feature = "no_index"))]
         if TypeId::of::<T>() == TypeId::of::<Array>() {
             return match self.0 {
-                Union::Array(a, ..) => Ok(reify! { *a => !!! T }),
+                Union::Array(a, ..) => Ok(reify! { *a => T }),
                 _ => Err(self),
             };
         }
         #[cfg(not(feature = "no_index"))]
         if TypeId::of::<T>() == TypeId::of::<Blob>() {
             return match self.0 {
-                Union::Blob(b, ..) => Ok(reify! { *b => !!! T }),
+                Union::Blob(b, ..) => Ok(reify! { *b => T }),
                 _ => Err(self),
             };
         }
         #[cfg(not(feature = "no_object"))]
         if TypeId::of::<T>() == TypeId::of::<Map>() {
             return match self.0 {
-                Union::Map(m, ..) => Ok(reify! { *m => !!! T }),
+                Union::Map(m, ..) => Ok(reify! { *m => T }),
                 _ => Err(self),
             };
         }
         if TypeId::of::<T>() == TypeId::of::<FnPtr>() {
             return match self.0 {
-                Union::FnPtr(f, ..) => Ok(reify! { *f => !!! T }),
+                Union::FnPtr(f, ..) => Ok(reify! { *f => T }),
                 _ => Err(self),
             };
         }
         #[cfg(not(feature = "no_time"))]
         if TypeId::of::<T>() == TypeId::of::<Instant>() {
             return match self.0 {
-                Union::TimeStamp(t, ..) => Ok(reify! { *t => !!! T }),
+                Union::TimeStamp(t, ..) => Ok(reify! { *t => T }),
                 _ => Err(self),
             };
         }
@@ -1646,7 +1646,7 @@ impl Dynamic {
     pub fn cast<T: Any + Clone>(self) -> T {
         // Bail out early if the return type needs no cast
         if TypeId::of::<T>() == TypeId::of::<Self>() {
-            return reify! { self => !!! T };
+            return reify! { self => T };
         }
 
         #[cfg(not(feature = "no_closure"))]
@@ -2824,7 +2824,7 @@ impl Dynamic {
                 })
                 .collect(),
             Union::Blob(b, ..) if TypeId::of::<T>() == TypeId::of::<u8>() => {
-                Ok(reify! { *b => !!! Vec<T> })
+                Ok(reify! { *b => Vec<T> })
             }
             #[cfg(not(feature = "no_closure"))]
             Union::Shared(ref cell, ..) => crate::func::locked_read(cell)
@@ -2834,7 +2834,7 @@ impl Dynamic {
                         .map(|v| v.read_lock::<T>().map(|v| v.clone()))
                         .collect(),
                     Union::Blob(ref b, ..) if TypeId::of::<T>() == TypeId::of::<u8>() => {
-                        Some(reify! { b.clone() => !!! Vec<T> })
+                        Some(reify! { b.clone() => Vec<T> })
                     }
                     _ => None,
                 })
