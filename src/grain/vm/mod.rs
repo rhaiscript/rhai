@@ -1616,7 +1616,16 @@ impl<'e> Vm<'e> {
             };
 
         let curried = pointer.curry().len();
-        let function = if self.is_linked(&pointer, curried + args.len()) {
+        #[cfg(not(feature = "no_function"))]
+        let linked = pointer.env.as_deref().map_or(false, |env| {
+            pointer
+                .typ
+                .get_linked_script(&self.global, Some(env), curried + args.len())
+                .is_some()
+        });
+        #[cfg(feature = "no_function")]
+        let linked = false;
+        let function = if linked {
             None
         } else {
             program
@@ -1654,29 +1663,6 @@ impl<'e> Vm<'e> {
         }
 
         result
-    }
-
-    /// Does a function pointer call a script function that is not in the current [`Program`], i.e. one
-    /// from the environment it carries or from a calling script?
-    fn is_linked(&self, _pointer: &FnPtr, _num_args: usize) -> bool {
-        #[cfg(not(feature = "no_function"))]
-        if let Some(env) = _pointer.env.as_deref() {
-            if _pointer
-                .typ
-                .get_linked_script(&self.global, Some(env), _num_args)
-                .is_some()
-            {
-                return true;
-            }
-        }
-        #[cfg(not(feature = "no_module"))]
-        #[cfg(not(feature = "no_function"))]
-        if !self.global.callers.is_empty() {
-            let hash = crate::calc_fn_hash(None, _pointer.fn_name(), _num_args);
-            return self.global.caller_constants(hash).is_some();
-        }
-
-        false
     }
 
     /// One `[i]` step, taken through a reference into the container.
@@ -2425,7 +2411,16 @@ impl<'e> Vm<'e> {
         // A receiver does not change which function a pointer names, only what
         // the callee's `this` is: Rhai keys its own script pointers on the
         // declared parameter count alone, and binds the receiver alongside them.
-        let function = if self.is_linked(&pointer, curried + taken) {
+        #[cfg(not(feature = "no_function"))]
+        let linked = pointer.env.as_deref().map_or(false, |env| {
+            pointer
+                .typ
+                .get_linked_script(&self.global, Some(env), curried + taken)
+                .is_some()
+        });
+        #[cfg(feature = "no_function")]
+        let linked = false;
+        let function = if linked {
             None
         } else {
             program

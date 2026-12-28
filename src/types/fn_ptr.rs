@@ -71,13 +71,9 @@ impl FnPtrType {
             Self::Script { num_params, hash } if *num_params == num_args => env
                 .into_iter()
                 .flat_map(|env| env.lib.iter().rev())
-                .find_map(|module| module.get_script_fn_by_hash(*hash))
-                .or_else(|| {
-                    let (fn_def, env) = global.lib.first()?.get_script_fn_by_hash(*hash)?;
-                    #[cfg(not(feature = "no_module"))]
-                    let env = env.or_else(|| global.caller_constants(*hash));
-                    Some((fn_def, env))
-                }),
+                .chain(global.lib.first())
+                .chain(global.lib.iter().rev())
+                .find_map(|module| module.get_script_fn_by_hash(*hash)),
             _ => None,
         }
     }

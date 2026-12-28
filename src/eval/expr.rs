@@ -114,11 +114,23 @@ impl Engine {
             .iter()
             .find_map(|m| m.get_script_fn_named(var_name, None))
         {
+            // Attach the constants of the current script, as another script may call the function
+            #[cfg(not(feature = "no_module"))]
+            let env = global.constants.clone().map(|constants| {
+                crate::Shared::new(crate::func::EncapsulatedEnviron {
+                    lib: crate::StaticVec::new_const(),
+                    imports: crate::ThinVec::new(),
+                    constants: Some(constants),
+                })
+            });
+            #[cfg(feature = "no_module")]
+            let env = None;
+
             let val: Dynamic = crate::FnPtr {
                 name: var_name.clone(),
                 curry: <_>::default(),
                 #[cfg(not(feature = "no_function"))]
-                env: None,
+                env,
                 typ: crate::types::fn_ptr::FnPtrType::Script {
                     num_params: fn_def.params.len(),
                     hash: crate::calc_fn_hash(None, &fn_def.name, fn_def.params.len()),

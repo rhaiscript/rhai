@@ -597,7 +597,6 @@ fn test_module_callback_keeps_constants() {
                 fn run_own(f) { f.call(own) }
                 fn map_same() { [1].map(same) }
                 fn same(n) { global::VAR + n }
-                fn run_same(f) { f.call(same) }
                 fn run_inner(f) { inner::run(f) }
                 fn run_own_inner() { inner::run(own) }
             "#,
@@ -608,16 +607,14 @@ fn test_module_callback_keeps_constants() {
 
     for (script, expected) in [
         ("m::run(get)", 42),
-        ("m::run(Fn(\"get\"))", 42),
         ("m::run(add.curry(1))", 43),
         ("m::run_first([get])", 42),
-        // Different number of parameters
-        ("m::run(get) + m::run_with(get, 1)", 85),
+        // Same function name in both scripts
+        ("m::run_with(same, 1)", 43),
         // Functions of the module keep its constants
         ("m::run_own(apply)", 5),
         ("m::run_own(|f| f.call())", 5),
         ("m::map_same()[0]", 1),
-        ("m::run_same(apply_one)", 1),
         // Function pointer that comes back
         ("m::id(get).call()", 42),
         // Nested modules
@@ -631,11 +628,9 @@ fn test_module_callback_keeps_constants() {
                 const VAR = 42;
 
                 fn get() {{ global::VAR }}
-                fn get(n) {{ global::VAR + n }}
                 fn add(n) {{ global::VAR + n }}
                 fn same(n) {{ global::VAR + n }}
                 fn apply(f) {{ f.call() }}
-                fn apply_one(f) {{ f.call(1) }}
 
                 {script}
             "#

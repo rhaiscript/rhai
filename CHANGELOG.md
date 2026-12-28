@@ -9,6 +9,7 @@ Bug fixes
 
 * Rhai Grain now returns a data race error, instead of panicking, when a closure reads a variable while a method call on it is running (thanks [`@alex00010`](https://github.com/alex00010) [`#1300`](https://github.com/rhaiscript/rhai/pull/1300)).
 * A script function passed to a function in an imported module (e.g. `m::run(foo)`) once again sees the constants of the script it is defined in via `global::`, instead of those of the module (thanks [`@alex00010`](https://github.com/alex00010)).
+* A script function passed by name to a function in an imported module (e.g. `m::run(foo)`) once again sees the constants of its own script via `global::`, instead of those of the module (thanks [`@alex00010`](https://github.com/alex00010) [`#1297`](https://github.com/rhaiscript/rhai/pull/1297)).
 * Deserializing an object map into a Rust type with `serde` no longer fails when a property that the type does not have holds a function pointer, a timestamp, a custom type or a shared value (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1298`](https://github.com/rhaiscript/rhai/pull/1298)).
 * Deserializing a `Dynamic` with `serde` no longer reinterprets memory when the target is another type with the same name (e.g. `Dynamic` from a different version of `rhai`). Internal casts between types are now checked, which removes most of the `unsafe` code (thanks [`@Ishant5436`](https://github.com/Ishant5436) [`#1299`](https://github.com/rhaiscript/rhai/pull/1299)).
 

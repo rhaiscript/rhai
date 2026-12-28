@@ -453,20 +453,8 @@ impl Engine {
 
                     if let Some((f, s)) = func {
                         // Specific version found
-                        #[allow(unused_mut)]
-                        let mut func = f.into_owned();
-                        // A function of a calling script runs with the constants of that script
-                        #[cfg(not(feature = "no_module"))]
-                        #[cfg(not(feature = "no_function"))]
-                        if let RhaiFunc::Script {
-                            env: ref mut env @ None,
-                            ..
-                        } = func
-                        {
-                            *env = _global.caller_constants(hash).cloned();
-                        }
                         let new_entry = FnResolutionCacheEntry {
-                            func,
+                            func: f.into_owned(),
                             source: s.cloned(),
                         };
                         return if cache.bloom_filter.is_absent_and_set(hash) {

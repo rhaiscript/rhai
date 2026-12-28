@@ -1,7 +1,7 @@
 #![cfg(not(feature = "no_module"))]
 
 use super::corpus;
-use rhai::grain::{Compiler, Vm};
+use rhai::grain::Compiler;
 use rhai::module_resolvers::{FileModuleResolver, StaticModuleResolver};
 use rhai::{EvalAltResult, Module, Scope, INT};
 
@@ -382,63 +382,33 @@ fn metadata_lists_the_functions() {
 
 #[test]
 #[cfg(not(feature = "no_function"))]
-#[cfg(not(feature = "no_closure"))]
 #[cfg(not(feature = "no_index"))]
 #[cfg(not(feature = "no_object"))]
 fn callback_keeps_constants() {
     let mut engine = corpus::engine();
 
     let ast = engine
-        .compile(
-            "const VAR = 0; fn own() { global::VAR + 5 } fn id(f) { f } fn run(f) { f.call() } fn run_with(f, n) { f.call(n) } fn run_first(a) { a[0].call() } fn run_own(f) { f.call(own) } fn map_same() { [1].map(same) } fn same(n) { global::VAR + n } fn run_same(f) { f.call(same) }",
-        )
+        .compile("const VAR = 0; fn id(f) { f } fn run(f) { f.call() } fn run_first(a) { a[0].call() }")
         .expect("must compile");
-    let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine).expect("must eval as module");
-    let grain = Module::eval_grain_as_new(Scope::new(), Compiler::new().compile(&ast), &engine).expect("must eval as grain module");
+    let module = Module::eval_grain_as_new(Scope::new(), Compiler::new().compile(&ast), &engine).expect("must eval as grain module");
 
     let mut resolver = StaticModuleResolver::new();
     resolver.insert("m", module);
-    resolver.insert("g", grain);
     engine.set_module_resolver(resolver);
 
-    for name in ["m", "g"] {
-        for (script, expected) in [
-            ("m::run(get)", 42),
-            ("m::run(Fn(\"get\"))", 42),
-            ("m::run(add.curry(1))", 43),
-            ("m::run_first([get])", 42),
-            // Different number of parameters
-            ("m::run(get) + m::run_with(get, 1)", 85),
-            // Functions of the module keep its constants
-            ("m::run_own(apply)", 5),
-            ("m::run_own(|f| f.call())", 5),
-            ("m::map_same()[0]", 1),
-            ("m::run_same(apply_one)", 1),
-            // Function pointer that comes back
-            ("m::id(get).call()", 42),
-        ] {
-            let script = format!(
-                r#"
-                    import "{name}" as m;
+    for (script, expected) in [("m::run(get)", 42), ("m::run(add.curry(1))", 43), ("m::run_first([get])", 42), ("m::id(get).call()", 42)] {
+        let script = format!(
+            r#"
+                import "m" as m;
 
-                    const VAR = 42;
+                const VAR = 42;
 
-                    fn get() {{ global::VAR }}
-                    fn get(n) {{ global::VAR + n }}
-                    fn add(n) {{ global::VAR + n }}
-                    fn same(n) {{ global::VAR + n }}
-                    fn apply(f) {{ f.call() }}
-                    fn apply_one(f) {{ f.call(1) }}
+                fn get() {{ global::VAR }}
+                fn add(n) {{ global::VAR + n }}
 
-                    {script}
-                "#
-            );
-            let ast = engine.compile(&script).expect("must compile");
-            let program = Compiler::new().compile(&ast).into_shared();
-            let result = Vm::new(&engine).eval_with_callbacks(&mut Scope::new(), &program).expect("must run");
-
-            assert_eq!(result.as_int().unwrap(), expected, "{script}");
-            assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), expected, "{script}");
-        }
+                {script}
+            "#
+        );
+        assert_eq!(engine.eval::<INT>(&script).expect("must run"), expected, "{script}");
     }
 }

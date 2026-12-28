@@ -303,6 +303,12 @@ impl Engine {
 
         let global = global_ref.as_mut_level_up();
 
+        // Attached constants are not needed in the main script, which has them already
+        #[cfg(not(feature = "no_module"))]
+        let _env = _env.filter(|env| {
+            !env.lib.is_empty() || global.lib.len() > 1 || global.constants.is_none()
+        });
+
         self.track_operation(global, pos)?;
 
         // Check for stack overflow
@@ -393,19 +399,6 @@ impl Engine {
                 std::mem::replace(&mut global.constants, constants.clone())
             },
         );
-
-        // Functions of the caller may be called back, so keep its constants
-        #[cfg(not(feature = "no_module"))]
-        if let Some(ref constants) = orig_constants {
-            let env = constants.clone().map(|constants| {
-                crate::Shared::new(EncapsulatedEnviron {
-                    lib: crate::StaticVec::new_const(),
-                    imports: crate::ThinVec::new(),
-                    constants: Some(constants),
-                })
-            });
-            global.callers.push((orig_lib_len, env));
-        }
 
         let mut _arg_slots = 0;
 
@@ -570,7 +563,6 @@ impl Engine {
         #[cfg(not(feature = "no_module"))]
         if let Some(constants) = orig_constants {
             global.constants = constants;
-            global.callers.pop();
         }
 
         // Restore state
