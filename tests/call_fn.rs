@@ -66,6 +66,74 @@ fn test_call_fn() {
 }
 
 #[test]
+#[cfg(not(feature = "no_object"))]
+fn test_call_fn_typed_receiver_priority() {
+    #[derive(Clone)]
+    struct Counter;
+
+    let mut engine = Engine::new();
+    engine.register_type_with_name::<Counter>("Counter");
+    let ast = engine
+        .compile(
+            r#"
+                fn choose(n) { -n }
+                fn int.choose(n) { this += n; this }
+                fn bool.choose(n) { 100 + n }
+                fn Counter.choose(n) { 300 + n }
+                fn int.choose() { 200 }
+            "#,
+        )
+        .unwrap();
+
+    for (mut receiver, expected) in [
+        (Dynamic::from(41 as INT), 42),
+        #[cfg(not(feature = "no_closure"))]
+        (Dynamic::from(41 as INT).into_shared(), 42),
+        (Dynamic::from(true), 101),
+        (Dynamic::from("unmatched"), -1),
+        (Dynamic::from(Counter), 301),
+    ] {
+        let result: INT = engine
+            .call_fn_with_options(CallFnOptions::new().bind_this_ptr(&mut receiver), &mut Scope::new(), &ast, "choose", (1 as INT,))
+            .unwrap();
+        assert_eq!(result, expected);
+        if expected == 42 {
+            assert_eq!(receiver.as_int().unwrap(), 42);
+        }
+    }
+
+    assert_eq!(engine.call_fn::<INT>(&mut Scope::new(), &ast, "choose", (1 as INT,)).unwrap(), -1);
+}
+
+#[test]
+#[cfg(not(feature = "no_object"))]
+fn test_call_fn_typed_requires_matching_receiver_and_arity() {
+    let engine = Engine::new();
+    let ast = engine.compile("fn int.only(n) { n } fn only(a, b) { a + b }").unwrap();
+
+    for mut receiver in [None, Some(Dynamic::from(true))] {
+        let mut options = CallFnOptions::new();
+        options.this_ptr = receiver.as_mut();
+        let err = engine.call_fn_with_options::<INT>(options, &mut Scope::new(), &ast, "only", (1 as INT,)).unwrap_err();
+        assert!(matches!(*err, EvalAltResult::ErrorFunctionNotFound(..)));
+    }
+
+    let mut receiver = Dynamic::from(41 as INT);
+    assert_eq!(
+        engine
+            .call_fn_with_options::<INT>(CallFnOptions::new().bind_this_ptr(&mut receiver), &mut Scope::new(), &ast, "only", (1 as INT,))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        engine
+            .call_fn_with_options::<INT>(CallFnOptions::new().bind_this_ptr(&mut receiver), &mut Scope::new(), &ast, "only", (1 as INT, 2 as INT))
+            .unwrap(),
+        3
+    );
+}
+
+#[test]
 fn test_call_fn_scope() {
     let engine = Engine::new();
     let mut scope = Scope::new();

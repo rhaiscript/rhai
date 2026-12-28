@@ -629,7 +629,7 @@ impl<'e> Vm<'e> {
         level: usize,
         pos: Position,
     ) -> RhaiResult {
-        let Some(function) = program.function_named(name, args.len()) else {
+        let Some(function) = program.function_named(None, name, args.len()) else {
             return Err(Box::new(EvalAltResult::ErrorFunctionNotFound(
                 format!("{name} ({} args)", args.len()),
                 pos,
@@ -745,6 +745,9 @@ impl<'e> Vm<'e> {
 
     /// Similar to [`Engine::call_fn_with_options`].
     ///
+    /// A function matching the bound `this` receiver's type takes priority over
+    /// an untyped function. Without a receiver, only untyped functions are considered.
+    ///
     /// Not available under `no_function`.
     ///
     /// [`CallFnOptions::in_all_namespaces`] is ignored: this looks only in the
@@ -787,7 +790,10 @@ impl<'e> Vm<'e> {
                 evaluated = unwind_exit(vm.run_main(program, scope)).map(|_| ());
             }
 
-            if let Some(function) = program.function_named(name, arg_values.len()) {
+            let typed = this
+                .as_ref()
+                .map(|value| vm.engine.map_type_name(value.type_name()));
+            if let Some(function) = program.function_named(typed, name, arg_values.len()) {
                 let (result, returned) = if evaluated.is_ok() {
                     vm.call_function_with_this(
                         program,
@@ -1496,8 +1502,8 @@ impl<'e> Vm<'e> {
                     }
                 }
 
-                // A method call is where Rhai tries the receiver's type before
-                // the plain name, and the only place it does. `argc` already
+                // A script method call tries the receiver's type before
+                // the plain name. `argc` already
                 // excludes the receiver, which is the arity the script side is
                 // keyed on.
                 //
@@ -1629,7 +1635,7 @@ impl<'e> Vm<'e> {
             None
         } else {
             program
-                .function_named(pointer.fn_name(), curried + args.len())
+                .function_named(None, pointer.fn_name(), curried + args.len())
                 .map(|f| (f.params.clone(), f.chunk))
         };
 
@@ -2424,7 +2430,7 @@ impl<'e> Vm<'e> {
             None
         } else {
             program
-                .function_named(pointer.fn_name(), curried + taken)
+                .function_named(None, pointer.fn_name(), curried + taken)
                 .map(|f| (f.params.clone(), f.chunk))
         };
 

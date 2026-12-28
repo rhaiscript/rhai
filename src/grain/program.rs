@@ -505,8 +505,8 @@ impl<'a> Program<'a> {
     /// is an index into the pool the call site also indexes, so equal names
     /// have equal indices and this is two integer comparisons.
     ///
-    /// Typed methods are invisible here. Rhai only ever tries a typed hash on a
-    /// *method* call, so `fn int.foo()` cannot be reached as `foo()`.
+    /// Typed methods are invisible here: a script's function-style call has no
+    /// receiver, so `fn int.foo()` cannot be reached as `foo()`.
     #[expose_under_internals]
     #[inline(always)]
     fn function(&self, name: u32, argc: usize) -> Option<&Function> {
@@ -562,9 +562,29 @@ impl<'a> Program<'a> {
 
     /// The compiled function with a particular name and arity.
     ///
+    /// A matching receiver type takes priority over an untyped function.
+    /// Without a receiver, only untyped functions are considered.
+    ///
     /// A linear scan, which at these sizes beats a map and
     /// keeps the common indexed lookup untouched.
-    pub(crate) fn function_named(&self, name: &str, argc: usize) -> Option<&Function> {
+    pub(crate) fn function_named(
+        &self,
+        typed: Option<&str>,
+        name: &str,
+        argc: usize,
+    ) -> Option<&Function> {
+        if self.has_typed_methods {
+            if let Some(typed) = typed {
+                if let Some(function) = self.functions.iter().find(|f| {
+                    f.params.len() == argc
+                        && self.name(f.name) == Some(name)
+                        && f.this_type.and_then(|t| self.name(t)) == Some(typed)
+                }) {
+                    return Some(function);
+                }
+            }
+        }
+
         self.functions.iter().find(|f| {
             f.params.len() == argc && f.this_type.is_none() && self.name(f.name) == Some(name)
         })
@@ -983,14 +1003,14 @@ mod tests {
         assert_eq!(program.method(0, 0, "string").unwrap().this_type, None);
     }
 
-    /// A typed method is only ever reached through a method call: Rhai computes
-    /// the typed hash nowhere else, so `foo()` cannot find `fn <int>.foo()`.
+    /// A script's function-style call has no receiver, so `foo()` cannot find
+    /// `fn int.foo()`.
     #[test]
     fn a_typed_method_is_unreachable_in_call_style() {
         let program = program_of(&[(0, Some(1), 0)]);
 
         assert!(program.function(0, 0).is_none());
-        assert!(program.function_named("f", 0).is_none());
+        assert!(program.function_named(None, "f", 0).is_none());
         assert!(program.method(0, 0, "i64").is_some());
     }
 

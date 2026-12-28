@@ -11,7 +11,7 @@
 //! what these check is that a `Vm` answers such a call the way an `Engine`
 //! does — including that a write through `this` lands in the caller's value.
 
-use rhai::grain::{Compiler, Vm, WriteError};
+use rhai::grain::{Compiler, Program, Vm, WriteError};
 use rhai::{CallFnOptions, Dynamic, Engine, EvalAltResult, Scope, INT};
 
 /// A receiver for the methods below.
@@ -182,4 +182,86 @@ fn a_program_of_handlers_is_writable() {
     assert_eq!(program.residual_count(), 0);
     assert_eq!(program.num_functions(), 2);
     assert!(program.write().is_ok(), "got {:?}", program.write());
+}
+
+#[test]
+fn typed_receiver_dispatch_matches_the_walker_and_survives_loading() {
+    #[derive(Clone)]
+    struct Counter;
+
+    let mut engine = Engine::new();
+    engine.register_type_with_name::<Counter>("Counter");
+    let ast = engine
+        .compile(
+            r#"
+                fn choose(n) { -n }
+                fn int.choose(n) { this += n; this }
+                fn bool.choose(n) { 100 + n }
+                fn Counter.choose(n) { 300 + n }
+                fn int.choose() { 200 }
+            "#,
+        )
+        .unwrap();
+    let program = Compiler::new().compile(&ast);
+    let bytes = program.write().unwrap();
+    let loaded = Program::read(&bytes).unwrap();
+
+    for program in [&program, &loaded] {
+        for (mut receiver, expected) in [
+            (Dynamic::from(41 as INT), 42),
+            #[cfg(not(feature = "no_closure"))]
+            (Dynamic::from(41 as INT).into_shared(), 42),
+            (Dynamic::from(true), 101),
+            (Dynamic::from("unmatched"), -1),
+            (Dynamic::from(Counter), 301),
+        ] {
+            let mut walked_receiver = receiver.flatten_clone();
+            #[cfg(not(feature = "no_closure"))]
+            if receiver.is_shared() {
+                walked_receiver = walked_receiver.into_shared();
+            }
+            let walked: INT = engine
+                .call_fn_with_options(CallFnOptions::new().bind_this_ptr(&mut walked_receiver), &mut Scope::new(), &ast, "choose", (1 as INT,))
+                .unwrap();
+            let result: INT = Vm::new(&engine)
+                .call_fn_with_options(CallFnOptions::new().bind_this_ptr(&mut receiver), &mut Scope::new(), program, "choose", (1 as INT,))
+                .unwrap();
+            assert_eq!(walked, expected);
+            assert_eq!(result, expected);
+            if expected == 42 {
+                assert_eq!(receiver.as_int().unwrap(), 42);
+                assert_eq!(walked_receiver.as_int().unwrap(), 42);
+            }
+        }
+
+        assert_eq!(Vm::new(&engine).call_fn::<INT>(&mut Scope::new(), program, "choose", (1 as INT,)).unwrap(), -1);
+    }
+}
+
+#[test]
+fn typed_functions_require_a_matching_receiver_and_arity() {
+    let engine = Engine::new();
+    let ast = engine.compile("fn int.only(n) { n } fn only(a, b) { a + b }").unwrap();
+    let program = Compiler::new().compile(&ast);
+
+    for mut receiver in [None, Some(Dynamic::from(true))] {
+        let mut options = CallFnOptions::new();
+        options.this_ptr = receiver.as_mut();
+        let err = Vm::new(&engine).call_fn_with_options::<INT>(options, &mut Scope::new(), &program, "only", (1 as INT,)).unwrap_err();
+        assert!(matches!(*err, EvalAltResult::ErrorFunctionNotFound(..)));
+    }
+
+    let mut receiver = Dynamic::from(41 as INT);
+    assert_eq!(
+        Vm::new(&engine)
+            .call_fn_with_options::<INT>(CallFnOptions::new().bind_this_ptr(&mut receiver), &mut Scope::new(), &program, "only", (1 as INT,))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        Vm::new(&engine)
+            .call_fn_with_options::<INT>(CallFnOptions::new().bind_this_ptr(&mut receiver), &mut Scope::new(), &program, "only", (1 as INT, 2 as INT))
+            .unwrap(),
+        3
+    );
 }
