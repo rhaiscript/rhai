@@ -186,6 +186,7 @@ impl Engine {
             }
         }
 
+        self.check_data_size(target.as_ref(), root.position())?;
         target.propagate_changed_value(pos)
     }
 

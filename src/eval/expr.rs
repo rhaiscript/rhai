@@ -288,7 +288,7 @@ impl Engine {
 
                     #[cfg(not(feature = "unchecked"))]
                     if self.has_data_size_limit() {
-                        let val_sizes = crate::eval::calc_data_sizes(&value, true);
+                        let val_sizes = crate::eval::calc_nested_data_sizes(&value, true);
 
                         total_data_sizes = (
                             total_data_sizes.0 + val_sizes.0 + 1,
@@ -326,7 +326,7 @@ impl Engine {
 
                     #[cfg(not(feature = "unchecked"))]
                     if self.has_data_size_limit() {
-                        let delta = crate::eval::calc_data_sizes(&value, true);
+                        let delta = crate::eval::calc_nested_data_sizes(&value, true);
                         total_data_sizes = (
                             total_data_sizes.0 + delta.0,
                             total_data_sizes.1 + delta.1,

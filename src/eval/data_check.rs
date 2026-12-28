@@ -8,6 +8,12 @@ use std::borrow::Borrow;
 #[cfg(feature = "no_std")]
 use std::prelude::v1::*;
 
+/// Weight multiplier for each nested [`Array`][crate::Array] container when calculating data sizes.
+pub const ARRAY_CONTAINER_WEIGHT: usize = 100;
+
+/// Weight multiplier for each nested [`Map`][crate::Map] container when calculating data sizes.
+pub const MAP_CONTAINER_WEIGHT: usize = 200;
+
 /// Recursively calculate the sizes of an array.
 ///
 /// Sizes returned are `(` [`Array`][crate::Array], [`Map`][crate::Map] and [`String`] `)`.
@@ -25,6 +31,7 @@ pub fn calc_array_sizes(array: &crate::Array) -> (usize, usize, usize) {
 
         match value.0 {
             Union::Array(ref a, ..) => {
+                ax += ARRAY_CONTAINER_WEIGHT;
                 let (a, m, s) = calc_array_sizes(a);
                 ax += a;
                 mx += m;
@@ -33,6 +40,7 @@ pub fn calc_array_sizes(array: &crate::Array) -> (usize, usize, usize) {
             Union::Blob(ref a, ..) => ax += a.len(),
             #[cfg(not(feature = "no_object"))]
             Union::Map(ref m, ..) => {
+                mx += MAP_CONTAINER_WEIGHT;
                 let (a, m, s) = calc_map_sizes(m);
                 ax += a;
                 mx += m;
@@ -65,6 +73,7 @@ pub fn calc_map_sizes(map: &crate::Map) -> (usize, usize, usize) {
         match value.0 {
             #[cfg(not(feature = "no_index"))]
             Union::Array(ref a, ..) => {
+                ax += ARRAY_CONTAINER_WEIGHT;
                 let (a, m, s) = calc_array_sizes(a);
                 ax += a;
                 mx += m;
@@ -73,6 +82,7 @@ pub fn calc_map_sizes(map: &crate::Map) -> (usize, usize, usize) {
             #[cfg(not(feature = "no_index"))]
             Union::Blob(ref a, ..) => ax += a.len(),
             Union::Map(ref m, ..) => {
+                mx += MAP_CONTAINER_WEIGHT;
                 let (a, m, s) = calc_map_sizes(m);
                 ax += a;
                 mx += m;
@@ -115,6 +125,34 @@ pub fn calc_data_sizes(value: &Dynamic, _top: bool) -> (usize, usize, usize) {
         }
         _ => (0, 0, 0),
     }
+}
+
+/// Recursively calculate the sizes of a value when nested inside a container,
+/// including the container weight of `value` itself.
+#[inline]
+pub(crate) fn calc_nested_data_sizes(value: &Dynamic, top: bool) -> (usize, usize, usize) {
+    let (mut a, mut m, s) = calc_data_sizes(value, top);
+
+    match value.0 {
+        #[cfg(not(feature = "no_index"))]
+        Union::Array(..) => a += ARRAY_CONTAINER_WEIGHT,
+        #[cfg(not(feature = "no_object"))]
+        Union::Map(..) => m += MAP_CONTAINER_WEIGHT,
+        #[cfg(not(feature = "no_closure"))]
+        Union::Shared(..) if top => {
+            let guard = value.read_lock::<Dynamic>().unwrap();
+            match guard.0 {
+                #[cfg(not(feature = "no_index"))]
+                Union::Array(..) => a += ARRAY_CONTAINER_WEIGHT,
+                #[cfg(not(feature = "no_object"))]
+                Union::Map(..) => m += MAP_CONTAINER_WEIGHT,
+                _ => (),
+            }
+        }
+        _ => (),
+    }
+
+    (a, m, s)
 }
 
 impl Engine {
