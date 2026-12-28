@@ -7,7 +7,8 @@ Version 1.29.0
 Bug fixes
 ---------
 
-* Rhai and Rhai Grain's `call_fn_with_options` now matches a typed function (if the `this` pointer is bound) before falling back to an untyped function.
+* Rhai and Rhai Grain's `call_fn_with_options` now matches a typed function (if the `this` pointer is bound) before falling back to an untyped function ([`@1302`](https://github.com/rhaiscript/rhai/pull/1302)).
+* Rhai Grain's `call_fn_with_options` can now expose compiled functions to native callbacks with `CallFnOptions::with_callbacks` or `CallFnOptions::with_lazy_callbacks` ([`@1302`](https://github.com/rhaiscript/rhai/pull/1302)).
 * Rhai Grain now returns a data race error, instead of panicking, when a closure reads a variable while a method call on it is running (thanks [`@alex00010`](https://github.com/alex00010) [`#1300`](https://github.com/rhaiscript/rhai/pull/1300)).
 * A script function passed by name to a function in an imported module (e.g. `m::run(foo)`) once again runs with the constants, functions and imports of its own script, instead of those of the module (thanks [`@alex00010`](https://github.com/alex00010) [`#1297`](https://github.com/rhaiscript/rhai/pull/1297)).
 * Deserializing an object map into a Rust type with `serde` no longer fails when a property that the type does not have holds a function pointer, a timestamp, a custom type or a shared value (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1298`](https://github.com/rhaiscript/rhai/pull/1298)).

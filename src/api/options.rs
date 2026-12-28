@@ -64,7 +64,8 @@ impl LangOptions {
 
 /// Options for calling a script-defined function via [`Engine::call_fn_with_options`].
 #[cfg(not(feature = "no_function"))]
-#[derive(Debug, Hash)]
+#[derive(Debug)]
+#[cfg_attr(not(feature = "grain"), derive(Hash))]
 #[non_exhaustive]
 pub struct CallFnOptions<'t> {
     /// A value for binding to the `this` pointer (if any). Default [`None`].
@@ -77,6 +78,26 @@ pub struct CallFnOptions<'t> {
     pub rewind_scope: bool,
     /// Call functions in all namespaces instead of only scripted functions within the [`AST`][crate::AST].
     pub in_all_namespaces: bool,
+    /// Compiled functions exposed to native callbacks during a Grain function call.
+    /// Exported under the `grain` feature only.
+    #[cfg(feature = "grain")]
+    pub grain_callbacks: Option<(crate::grain::SharedProgram, bool)>,
+}
+
+#[cfg(all(feature = "grain", not(feature = "no_function")))]
+impl core::hash::Hash for CallFnOptions<'_> {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.this_ptr.hash(state);
+        self.tag.hash(state);
+        self.eval_ast.hash(state);
+        self.rewind_scope.hash(state);
+        self.in_all_namespaces.hash(state);
+        // Shared programs are identified by their allocation, not their bytecode contents.
+        self.grain_callbacks
+            .as_ref()
+            .map(|(program, lazy)| (crate::Shared::as_ptr(program), lazy))
+            .hash(state);
+    }
 }
 
 #[cfg(not(feature = "no_function"))]
@@ -99,6 +120,8 @@ impl<'a> CallFnOptions<'a> {
             eval_ast: true,
             rewind_scope: true,
             in_all_namespaces: false,
+            #[cfg(feature = "grain")]
+            grain_callbacks: None,
         }
     }
     /// Bind to the `this` pointer.
@@ -134,6 +157,30 @@ impl<'a> CallFnOptions<'a> {
     #[must_use]
     pub const fn in_all_namespaces(mut self, value: bool) -> Self {
         self.in_all_namespaces = value;
+        self
+    }
+    /// Expose a shared Grain program's compiled functions to native callbacks.
+    /// Exported under the `grain` feature only.
+    ///
+    /// Registers every compiled function up front, like
+    /// [`Vm::eval_with_callbacks`][crate::grain::Vm::eval_with_callbacks].
+    #[cfg(feature = "grain")]
+    #[inline(always)]
+    #[must_use]
+    pub fn with_callbacks(mut self, program: &crate::grain::SharedProgram) -> Self {
+        self.grain_callbacks = Some((program.clone(), false));
+        self
+    }
+    /// Expose a shared Grain program's compiled functions to native callbacks.
+    /// Exported under the `grain` feature only.
+    ///
+    /// Like [`with_callbacks`][Self::with_callbacks], but resolves compiled functions
+    /// lazily, like [`Vm::eval_with_lazy_callbacks`][crate::grain::Vm::eval_with_lazy_callbacks].
+    #[cfg(feature = "grain")]
+    #[inline(always)]
+    #[must_use]
+    pub fn with_lazy_callbacks(mut self, program: &crate::grain::SharedProgram) -> Self {
+        self.grain_callbacks = Some((program.clone(), true));
         self
     }
 }
