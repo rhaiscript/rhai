@@ -1,6 +1,15 @@
 Rhai Release Notes
 ==================
 
+Version 1.29.0
+==============
+
+Bug fixes
+---------
+
+* Deserializing an object map into a Rust type with `serde` no longer fails when a property that the type does not have holds a function pointer, a timestamp, a custom type or a shared value (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1298`](https://github.com/rhaiscript/rhai/pull/1298)).
+
+
 Version 1.28.0
 ==============
 

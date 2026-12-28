@@ -510,7 +510,7 @@ impl<'de> Deserializer<'de> for DynamicDeserializer<'de> {
 
     #[inline(always)]
     fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> RhaiResultOf<V::Value> {
-        self.deserialize_any(visitor)
+        visitor.visit_unit()
     }
 }
 
