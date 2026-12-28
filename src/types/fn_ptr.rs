@@ -72,7 +72,6 @@ impl FnPtrType {
                 .into_iter()
                 .flat_map(|env| env.lib.iter().rev())
                 .chain(global.lib.first())
-                .chain(global.lib.iter().rev())
                 .find_map(|module| module.get_script_fn_by_hash(*hash)),
             _ => None,
         }

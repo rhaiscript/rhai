@@ -261,16 +261,28 @@ pub struct EncapsulatedEnviron {
 
 impl From<&crate::eval::GlobalRuntimeState> for EncapsulatedEnviron {
     fn from(value: &crate::eval::GlobalRuntimeState) -> Self {
-        Self {
-            lib: value.lib.clone(),
+        let mut env = Self {
+            lib: crate::StaticVec::new_const(),
             #[cfg(not(feature = "no_module"))]
-            imports: value
-                .iter_imports_raw()
-                .map(|(n, m)| (n.clone(), m.clone()))
-                .collect(),
+            imports: crate::ThinVec::new(),
             #[cfg(not(feature = "no_module"))]
             constants: value.constants.clone(),
+        };
+
+        // A call adds the environment to the current one, so keep only the last copy of each
+        // module, or else the environment doubles with each function pointer in a recursion.
+        for m in &value.lib {
+            env.lib.retain(|x| !crate::Shared::ptr_eq(x, m));
+            env.lib.push(m.clone());
         }
+        #[cfg(not(feature = "no_module"))]
+        for (n, m) in value.scan_imports_raw() {
+            env.imports
+                .retain(|(x, y)| !crate::Shared::ptr_eq(y, m) || x != n);
+            env.imports.push((n.clone(), m.clone()));
+        }
+
+        env
     }
 }
 
@@ -302,12 +314,6 @@ impl Engine {
         debug_assert_eq!(fn_def.params.len(), args.len());
 
         let global = global_ref.as_mut_level_up();
-
-        // Attached constants are not needed in the main script, which has them already
-        #[cfg(not(feature = "no_module"))]
-        let _env = _env.filter(|env| {
-            !env.lib.is_empty() || global.lib.len() > 1 || global.constants.is_none()
-        });
 
         self.track_operation(global, pos)?;
 
