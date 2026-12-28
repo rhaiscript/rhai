@@ -81,9 +81,7 @@ fn test_native_call_fn_raw_reaches_syntactic_functions() {
 
 /// A native function that takes its first argument by value, called with a variable first
 /// argument, runs on a copy of that argument. A panic inside it must unwind like any other panic,
-/// so the host can contain it with `catch_unwind`. If the original argument were restored only
-/// on the normal-return path, the unwind would drop the backup unrestored, its `Drop` assertion
-/// would panic during the unwind, and the process would abort.
+/// so the host can contain it with `catch_unwind`.
 #[test]
 fn test_native_panic_with_variable_first_argument_unwinds() {
     use std::panic::{catch_unwind, AssertUnwindSafe};

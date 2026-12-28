@@ -176,82 +176,6 @@ impl FnCallHashes {
     }
 }
 
-/// A type that temporarily stores a mutable reference to a `Dynamic`,
-/// replacing it with a cloned copy.
-#[derive(Debug)]
-struct ArgBackup<'a> {
-    orig_mut: Option<&'a mut Dynamic>,
-}
-
-impl<'a> ArgBackup<'a> {
-    /// Create a new `ArgBackup`.
-    #[inline(always)]
-    pub fn new() -> Self {
-        Self { orig_mut: None }
-    }
-    /// This function replaces the first argument of a method call with a clone copy.
-    /// This is to prevent a pure function unintentionally consuming the first argument.
-    ///
-    /// `restore_first_arg` must be called before the end of the scope to prevent the shorter
-    /// lifetime from leaking.
-    ///
-    /// # Safety
-    ///
-    /// This method blindly casts a reference to another lifetime, which saves allocation and
-    /// string cloning.
-    ///
-    /// As long as `restore_first_arg` is called before the end of the scope, the shorter lifetime
-    /// will not leak.
-    ///
-    /// # Panics
-    ///
-    /// Panics when `args` is empty.
-    #[inline(always)]
-    pub fn change_first_arg_to_copy(
-        &mut self,
-        args: &mut FnCallArgs<'a>,
-        value_copy: &mut Dynamic,
-    ) {
-        // Clone the original value.
-        *value_copy = args[0].clone();
-
-        // Replace the first reference with a reference to the clone, force-casting the lifetime.
-        // Must remember to restore it later with `restore_first_arg`.
-        //
-        // SAFETY:
-        //
-        // Blindly casting a reference to another lifetime saves allocation and string cloning,
-        // but must be used with the utmost care.
-        //
-        // We can do this here because, before the end of this scope, we'd restore the original
-        // reference via `restore_first_arg`. Therefore this shorter lifetime does not leak.
-        self.orig_mut = Some(mem::replace(&mut args[0], unsafe {
-            mem::transmute::<&mut Dynamic, &'a mut Dynamic>(value_copy)
-        }));
-    }
-    /// This function restores the first argument that was replaced by `change_first_arg_to_copy`.
-    ///
-    /// # Safety
-    ///
-    /// If `change_first_arg_to_copy` has been called, this function **MUST** be called _BEFORE_
-    /// exiting the current scope.  Otherwise it is undefined behavior as the shorter lifetime will leak.
-    #[inline(always)]
-    pub fn restore_first_arg(&mut self, args: &mut FnCallArgs<'a>) {
-        args[0] = self.orig_mut.take().unwrap();
-    }
-}
-
-impl Drop for ArgBackup<'_> {
-    #[inline(always)]
-    fn drop(&mut self) {
-        // Panic if the shorter lifetime leaks.
-        assert!(
-            self.orig_mut.is_none(),
-            "ArgBackup::restore_first_arg has not been called prior to existing this scope"
-        );
-    }
-}
-
 // Ensure no data races in function call arguments.
 #[cfg(not(feature = "no_closure"))]
 #[cfg(not(feature = "unchecked"))]
@@ -618,23 +542,18 @@ impl Engine {
                 .as_ref()
                 .map_or(0, |dbg| dbg.call_stack().len());
 
-            let mut unit = Dynamic::UNIT;
-            let value_copy = &mut unit;
-            let backup = &mut ArgBackup::new();
-
             // Calling non-method function but the first argument is a reference?
             let swap = is_ref_mut && !is_method && !args.is_empty();
 
-            if swap {
-                // Clone the first argument
-                backup.change_first_arg_to_copy(args, value_copy);
-            }
+            // Leave a copy in place of the first argument, so that a pure function does not
+            // unintentionally consume it.
+            let orig_arg = swap.then(|| {
+                let value_copy = args[0].clone();
+                mem::replace(args[0], value_copy)
+            });
 
-            // Restore the first argument on every exit, including an unwind. If it were restored
-            // only on the normal path, a panic in the native function would drop the backup
-            // unrestored, its `Drop` assertion would panic during the unwind, and the process
-            // would abort.
-            defer! { args = (args) if swap => move |a| backup.restore_first_arg(a) }
+            // Restore the first argument on every exit, including an unwind.
+            defer! { args = (args) if Some(orig_arg) => move |a| *a[0] = orig_arg }
 
             #[cfg(feature = "debugging")]
             if self.is_debugger_registered() {
@@ -925,18 +844,16 @@ impl Engine {
                     )
                 } else {
                     // Normal call of script function
-                    let mut unit = Dynamic::UNIT;
-                    let value_copy = &mut unit;
-                    let backup = &mut ArgBackup::new();
-
                     // The first argument is a reference?
                     let swap = is_ref_mut && !args.is_empty();
 
-                    if swap {
-                        backup.change_first_arg_to_copy(args, value_copy);
-                    }
+                    // Leave a copy in place of the first argument
+                    let orig_arg = swap.then(|| {
+                        let value_copy = args[0].clone();
+                        mem::replace(args[0], value_copy)
+                    });
 
-                    defer! { args = (args) if swap => move |a| backup.restore_first_arg(a) }
+                    defer! { args = (args) if Some(orig_arg) => move |a| *a[0] = orig_arg }
 
                     self.call_script_fn(global, caches, scope, None, env, fn_def, args, true, pos)
                 }
