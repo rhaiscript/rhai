@@ -874,3 +874,53 @@ fn test_serde_scope() {
     assert!(scope.get_value::<bool>("y").unwrap());
     assert_eq!(scope.get_value::<String>("z").unwrap(), "serde::test_serde_scope::TestStruct");
 }
+
+#[test]
+fn test_serde_de_ignored_fields() {
+    #[derive(Clone)]
+    struct Custom;
+
+    let custom = Dynamic::from(Custom);
+    let _ = from_dynamic::<serde::de::IgnoredAny>(&custom).unwrap();
+
+    #[cfg(not(feature = "no_object"))]
+    {
+        #[derive(Debug, PartialEq, Eq, Deserialize)]
+        struct Config {
+            name: String,
+        }
+
+        #[derive(Debug, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct StrictConfig {
+            #[allow(dead_code)]
+            name: String,
+        }
+
+        let mut map = Map::new();
+        map.insert("name".into(), "demo".into());
+        map.insert("custom".into(), Dynamic::from(Custom));
+        map.insert("callback".into(), rhai::FnPtr::new("cb").unwrap().into());
+
+        #[cfg(not(feature = "no_index"))]
+        map.insert("nested".into(), Dynamic::from_array(vec![rhai::FnPtr::new("cb").unwrap().into()]));
+
+        #[cfg(not(feature = "no_time"))]
+        {
+            let engine = Engine::new();
+            map.insert("ts".into(), engine.eval::<Dynamic>("timestamp()").unwrap());
+        }
+
+        #[cfg(not(feature = "no_closure"))]
+        {
+            let engine = Engine::new();
+            let shared = engine.eval::<Dynamic>("let m = #{ x: 1 }; let f = || m; m").unwrap();
+            map.insert("shared".into(), shared);
+        }
+
+        let value = Dynamic::from_map(map);
+
+        assert_eq!(from_dynamic::<Config>(&value).unwrap(), Config { name: "demo".into() });
+        assert!(from_dynamic::<StrictConfig>(&value).is_err());
+    }
+}
