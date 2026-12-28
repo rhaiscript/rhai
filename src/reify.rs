@@ -1,20 +1,3 @@
-use std::any::Any;
-#[cfg(feature = "no_std")]
-use std::prelude::v1::*;
-
-/// Move a value into a type which is known to be the same as its own.
-///
-/// This is a checked cast: it panics if the types differ, instead of reinterpreting the value.
-#[inline(always)]
-pub fn cast_same_type<T: Any, U: Any>(value: T) -> U {
-    let mut value = Some(value);
-
-    (&mut value as &mut dyn Any)
-        .downcast_mut::<Option<U>>()
-        .and_then(Option::take)
-        .unwrap_or_else(|| unreachable!("types should be the same"))
-}
-
 /// Macro to cast an identifier or expression to another type with type checks.
 ///
 /// Runs _code_ if _variable_ or _expression_ is of type _type_, otherwise run _fallback_.
@@ -26,18 +9,26 @@ pub fn cast_same_type<T: Any, U: Any>(value: T) -> U {
 /// * `reify! { `_variable_ or _expression_ `=>` `Option<`_type_`>` `)`
 /// * `reify! { `_variable_ or _expression_ `=>` _type_ `)`  (panics if the types differ)
 macro_rules! reify {
+    // A variable is only consumed if the types match, so that it can be tried with another type.
     ($old:ident => |$new:ident : $t:ty| $code:expr, || $fallback:expr) => {{
         #[allow(clippy::redundant_else)]
         if std::any::TypeId::of::<$t>() == std::any::Any::type_id(&$old) {
-            let $new: $t = $crate::reify::cast_same_type($old);
-            $code
+            reify! { { $old } => |$new: $t| $code, || unreachable!() }
         } else {
             $fallback
         }
     }};
     ($old:expr => |$new:ident : $t:ty| $code:expr, || $fallback:expr) => {{
-        let old = $old;
-        reify! { old => |$new: $t| $code, || $fallback }
+        let mut old = Some($old);
+        #[allow(clippy::redundant_else)]
+        if let Some($new) = (&mut old as &mut dyn std::any::Any)
+            .downcast_mut::<Option<$t>>()
+            .and_then(Option::take)
+        {
+            $code
+        } else {
+            $fallback
+        }
     }};
 
     ($old:ident => |$new:ident : $t:ty| $code:expr) => {
@@ -47,28 +38,24 @@ macro_rules! reify {
         reify! { $old => |$new: $t| $code, || () }
     };
 
-    ($old:ident => Option<$t:ty>) => {
-        reify! { $old => |v: $t| Some(v), || None }
-    };
     ($old:expr => Option<$t:ty>) => {
         reify! { $old => |v: $t| Some(v), || None }
     };
 
     ($old:expr => $t:ty) => {
-        $crate::reify::cast_same_type::<_, $t>($old)
+        reify! { $old => |v: $t| v, || unreachable!("types should be the same") }
     };
 }
 
 #[cfg(test)]
 mod tests {
-    use super::cast_same_type;
     use crate::{Dynamic, ImmutableString, Shared};
 
     #[test]
-    fn test_cast_same_type() {
+    fn test_reify_same_type() {
         // The value is moved, neither dropped twice nor leaked
         let value = Shared::new(42);
-        let cast: Shared<i32> = cast_same_type(value.clone());
+        let cast = reify! { value.clone() => Shared<i32> };
         assert_eq!(Shared::strong_count(&value), 2);
         drop(cast);
         assert_eq!(Shared::strong_count(&value), 1);
@@ -76,9 +63,18 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "types should be the same")]
-    fn test_cast_different_type() {
+    fn test_reify_different_type() {
         // Same size and alignment, but not the same type
-        let _: u64 = cast_same_type(42_i64);
+        let _ = reify! { 42_i64 => u64 };
+    }
+
+    #[test]
+    fn test_reify_variable() {
+        // A variable is still available after a mismatch
+        let value = Shared::new(42);
+        reify! { value => |_v: Shared<u32>| panic!("types should be different") };
+        let cast = reify! { value => |v: Shared<i32>| Some(v), || None };
+        assert_eq!(cast.as_ref().map(Shared::strong_count), Some(1));
     }
 
     #[test]
