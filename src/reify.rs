@@ -7,24 +7,28 @@
 /// * `reify! { `_variable_ or _expression_` => |`_temp-variable_`: `_type_`|` _code_`,` `||` _fallback_ `)`
 /// * `reify! { `_variable_ or _expression_` => |`_temp-variable_`: `_type_`|` _code_ `)`
 /// * `reify! { `_variable_ or _expression_ `=>` `Option<`_type_`>` `)`
-/// * `reify! { `_variable_ or _expression_ `=>` _type_ `)`
-///
-/// * `reify! { `_expression_ `=> !!!` _type_ `)`  (unsafe, no type checks!)
+/// * `reify! { `_variable_ or _expression_ `=>` _type_ `)`  (panics if the types differ)
 macro_rules! reify {
+    // A variable is only consumed if the types match, so that it can be tried with another type.
     ($old:ident => |$new:ident : $t:ty| $code:expr, || $fallback:expr) => {{
         #[allow(clippy::redundant_else)]
         if std::any::TypeId::of::<$t>() == std::any::Any::type_id(&$old) {
-            // SAFETY: This is safe because we already checked to make sure the two types
-            // are actually the same.
-            let $new: $t = unsafe { std::mem::transmute_copy(&std::mem::ManuallyDrop::new($old)) };
-            $code
+            reify! { { $old } => |$new: $t| $code, || unreachable!() }
         } else {
             $fallback
         }
     }};
     ($old:expr => |$new:ident : $t:ty| $code:expr, || $fallback:expr) => {{
-        let old = $old;
-        reify! { old => |$new: $t| $code, || $fallback }
+        let mut old = Some($old);
+        #[allow(clippy::redundant_else)]
+        if let Some($new) = (&mut old as &mut dyn std::any::Any)
+            .downcast_mut::<Option<$t>>()
+            .and_then(Option::take)
+        {
+            $code
+        } else {
+            $fallback
+        }
     }};
 
     ($old:ident => |$new:ident : $t:ty| $code:expr) => {
@@ -34,26 +38,56 @@ macro_rules! reify {
         reify! { $old => |$new: $t| $code, || () }
     };
 
-    ($old:ident => Option<$t:ty>) => {
-        reify! { $old => |v: $t| Some(v), || None }
-    };
     ($old:expr => Option<$t:ty>) => {
         reify! { $old => |v: $t| Some(v), || None }
     };
 
-    ($old:ident => $t:ty) => {
-        reify! { $old => |v: $t| v, || unreachable!() }
-    };
     ($old:expr => $t:ty) => {
-        reify! { $old => |v: $t| v, || unreachable!() }
+        reify! { $old => |v: $t| v, || unreachable!("types should be the same") }
     };
+}
 
-    ($old:expr => !!! $t:ty) => {{
-        let old_value = $old;
-        let new_value: $t =
-            // SAFETY: This is really dangerous (thus the exclamation marks).
-            //         Make sure that the transmute is safe.
-            unsafe { std::mem::transmute_copy(&std::mem::ManuallyDrop::new(old_value)) };
-        new_value
-    }};
+#[cfg(test)]
+mod tests {
+    use crate::{Dynamic, ImmutableString, Shared};
+
+    #[test]
+    fn test_reify_same_type() {
+        // The value is moved, neither dropped twice nor leaked
+        let value = Shared::new(42);
+        let cast = reify! { value.clone() => Shared<i32> };
+        assert_eq!(Shared::strong_count(&value), 2);
+        drop(cast);
+        assert_eq!(Shared::strong_count(&value), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "types should be the same")]
+    fn test_reify_different_type() {
+        // Same size and alignment, but not the same type
+        let _ = reify! { 42_i64 => u64 };
+    }
+
+    #[test]
+    fn test_reify_variable() {
+        // A variable is still available after a mismatch
+        let value = Shared::new(42);
+        reify! { value => |_v: Shared<u32>| panic!("types should be different") };
+        let cast = reify! { value => |v: Shared<i32>| Some(v), || None };
+        assert_eq!(cast.as_ref().map(Shared::strong_count), Some(1));
+    }
+
+    #[test]
+    fn test_reify_fallback() {
+        let value: ImmutableString = "hello".into();
+        assert_eq!(reify! { value.clone() => Option<char> }, None);
+        assert_eq!(
+            reify! { value.clone() => Option<ImmutableString> },
+            Some(value.clone())
+        );
+        assert_eq!(
+            Dynamic::from(value.clone()).cast::<ImmutableString>(),
+            value
+        );
+    }
 }
