@@ -3918,8 +3918,16 @@ impl<'e> Vm<'e> {
                     // Reads clone out, matching how Rhai's own variable reads
                     // leave the scope entry alone, and flattening any shared cell
                     // the way a read should.
-                    let value = scope.get_mut_by_index(index).flatten_clone();
-                    ensure_no_data_race(&value, &pos)?;
+                    //
+                    // Only a shared value can be held, so a plain one is not checked.
+                    let value = scope.get_mut_by_index(index);
+                    let value = if is_shared!(*value) {
+                        let value = value.flatten_clone();
+                        ensure_no_data_race(&value, &pos)?;
+                        value
+                    } else {
+                        value.clone()
+                    };
                     self.stack.push(value);
                 }
 
