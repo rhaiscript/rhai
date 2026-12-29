@@ -1985,9 +1985,21 @@ impl Lowering {
             return;
         }
 
+        // Rhai answers these itself, at these arities, and only reads the arguments.
+        // The VM does the same in [`Op::Call`], where every argument is on the stack.
+        // [`Op::CallRef`] always goes to dispatch, which cannot see the scope or the
+        // lowered functions.
+        let (receiver, pos) = match (call.name.as_str(), argc) {
+            // Reported against the argument, like the ones in `fn_ptr_call`.
+            (crate::engine::KEYWORD_IS_DEF_VAR, 1) => (None, call.args[0].position()),
+            #[cfg(not(feature = "no_function"))]
+            (crate::engine::KEYWORD_IS_DEF_FN, 2 | 3) => (None, pos),
+            _ => (self.receiver(call), pos),
+        };
+
         // `f(x, ..)` is `x.f(..)`, so the variable is read after the other
         // arguments and by reference. See [`Op::CallRef`].
-        if let Some(receiver) = self.receiver(call) {
+        if let Some(receiver) = receiver {
             // `this` goes on *first*, unlike either of the others. Rhai's two
             // arms disagree about when it is read: the by-reference one takes a
             // pointer after the arguments, but the fallback a shared or unbound
