@@ -40,3 +40,37 @@ fn test_power_of_equals() {
         assert_eq!(engine.eval::<INT>("let x =4; x **= 3; x").unwrap(), 64);
     }
 }
+
+#[cfg(feature = "decimal")]
+#[test]
+fn test_power_of_decimal_negative_exponent() {
+    use rust_decimal::Decimal;
+
+    let engine = Engine::new();
+
+    for script in [
+        r#"parse_decimal("2") ** parse_decimal("-2")"#,
+        r#"parse_decimal("2") ** -2"#,
+        r#"2 ** parse_decimal("-2")"#,
+        r#"let x = parse_decimal("2"); x **= parse_decimal("-2"); x"#,
+        r#"let x = parse_decimal("-2"); x **= -2; x"#,
+    ] {
+        assert_eq!(engine.eval::<Decimal>(script).unwrap(), Decimal::new(25, 2), "{script}");
+    }
+
+    let value = engine.eval::<Decimal>(r#"parse_decimal("4") ** parse_decimal("-1.5")"#).unwrap();
+    assert!((value - Decimal::new(125, 3)).abs() < Decimal::new(1, 20));
+
+    #[cfg(not(feature = "unchecked"))]
+    for script in [
+        // Division by zero
+        r#"parse_decimal("0") ** -1"#,
+        r#"parse_decimal("0") ** parse_decimal("-0.5")"#,
+        // The result is too large
+        r#"parse_decimal("0.1") ** -100"#,
+        // The exponent is too large
+        r#"parse_decimal("1.0000001") ** -1000001"#,
+    ] {
+        assert!(matches!(*engine.eval::<Decimal>(script).unwrap_err(), rhai::EvalAltResult::ErrorArithmetic(..)), "{script}");
+    }
+}
