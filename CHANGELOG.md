@@ -13,6 +13,11 @@ Bug fixes
 * Deserializing a `Dynamic` with `serde` no longer reinterprets memory when the target is another type with the same name (e.g. `Dynamic` from a different version of `rhai`). Internal casts between types are now checked, which removes most of the `unsafe` code (thanks [`@Ishant5436`](https://github.com/Ishant5436) [`#1299`](https://github.com/rhaiscript/rhai/pull/1299)).
 * Raising a decimal number to a negative power (e.g. `x ** -2`) once again returns the result instead of an `Exponential overflow` error. This was a regression in 1.17.0. The limit of 1 million on the exponent is removed, and `rust_decimal` 1.34.0 or later is now required (thanks [`@harmless-bot`](https://github.com/harmless-bot) [`#1306`](https://github.com/rhaiscript/rhai/pull/1306)).
 
+New features
+------------
+
+* A new feature, `portable_math`, calculates floating-point functions (e.g. `**`, `sin`, `exp`) with [`libm`](https://crates.io/crates/libm) instead of the system's math library, so a script gives exactly the same results on every platform (thanks [`@0xIonRod`](https://github.com/0xIonRod) [`#1308`](https://github.com/rhaiscript/rhai/pull/1308)).
+
 Enhancements
 ------------
 

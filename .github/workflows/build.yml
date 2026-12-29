@@ -51,6 +51,7 @@ jobs:
           - "--features testing-environ,serde"
           - "--features testing-environ,decimal"
           - "--features testing-environ,no_float,decimal"
+          - "--features testing-environ,portable_math,grain"
           - "--features testing-environ,unicode-xid-ident"
           - "--features testing-environ,internals"
           - "--features testing-environ,decimal,serde,metadata,internals,debugging,grain"

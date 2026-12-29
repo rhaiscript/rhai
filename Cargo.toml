@@ -57,6 +57,9 @@ std = ["once_cell/std", "ahash/std", "num-traits/std", "smartstring/std", "compa
 
 ## Require that all data types implement `Send + Sync` (for multi-threaded usage).
 sync = ["no-std-compat?/compat_sync", "rhai_codegen/sync"]
+## Calculate floating-point functions (e.g. `**`, `sin`, `exp`) with [`libm`](https://crates.io/crates/libm) instead of
+## the system's math library, so that a script gives exactly the same results on every platform.
+portable_math = ["libm"]
 ## Add support for the [`Decimal`](https://crates.io/crates/rust_decimal) data type (acts as the system floating-point type under `no_float`).
 decimal = ["rust_decimal"]
 ## Enable serialization/deserialization of Rhai data types via [`serde`](https://crates.io/crates/serde).
