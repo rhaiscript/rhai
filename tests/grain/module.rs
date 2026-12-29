@@ -379,3 +379,36 @@ fn metadata_lists_the_functions() {
     assert_eq!(signatures.len(), 1, "{signatures:?}");
     assert!(signatures[0].starts_with("greet(name"), "{signatures:?}");
 }
+
+#[test]
+#[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_index"))]
+#[cfg(not(feature = "no_object"))]
+fn callback_keeps_constants() {
+    let mut engine = corpus::engine();
+
+    let ast = engine
+        .compile("const VAR = 0; fn id(f) { f } fn run(f) { f.call() } fn run_first(a) { a[0].call() }")
+        .expect("must compile");
+    let module = Module::eval_grain_as_new(Scope::new(), Compiler::new().compile(&ast), &engine).expect("must eval as grain module");
+
+    let mut resolver = StaticModuleResolver::new();
+    resolver.insert("m", module);
+    engine.set_module_resolver(resolver);
+
+    for (script, expected) in [("m::run(get)", 42), ("m::run(add.curry(1))", 43), ("m::run_first([get])", 42), ("m::id(get).call()", 42)] {
+        let script = format!(
+            r#"
+                import "m" as m;
+
+                const VAR = 42;
+
+                fn get() {{ global::VAR }}
+                fn add(n) {{ global::VAR + n }}
+
+                {script}
+            "#
+        );
+        assert_eq!(engine.eval::<INT>(&script).expect("must run"), expected, "{script}");
+    }
+}
