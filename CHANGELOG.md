@@ -11,6 +11,7 @@ Bug fixes
 * A script function passed by name to a function in an imported module (e.g. `m::run(foo)`) once again runs with the constants, functions and imports of its own script, instead of those of the module (thanks [`@alex00010`](https://github.com/alex00010) [`#1297`](https://github.com/rhaiscript/rhai/pull/1297)).
 * Deserializing an object map into a Rust type with `serde` no longer fails when a property that the type does not have holds a function pointer, a timestamp, a custom type or a shared value (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1298`](https://github.com/rhaiscript/rhai/pull/1298)).
 * Deserializing a `Dynamic` with `serde` no longer reinterprets memory when the target is another type with the same name (e.g. `Dynamic` from a different version of `rhai`). Internal casts between types are now checked, which removes most of the `unsafe` code (thanks [`@Ishant5436`](https://github.com/Ishant5436) [`#1299`](https://github.com/rhaiscript/rhai/pull/1299)).
+* Raising a decimal number to a negative power (e.g. `x ** -2`) once again returns the result instead of an `Exponential overflow` error. This was a regression in 1.17.0. The limit of 1 million on the exponent is removed, and `rust_decimal` 1.34.0 or later is now required (thanks [`@harmless-bot`](https://github.com/harmless-bot) [`#1306`](https://github.com/rhaiscript/rhai/pull/1306)).
 
 Enhancements
 ------------
