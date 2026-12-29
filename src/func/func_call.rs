@@ -547,13 +547,15 @@ impl Engine {
 
             // Leave a copy in place of the first argument, so that a pure function does not
             // unintentionally consume it.
-            let orig_arg = swap.then(|| {
+            let mut orig_arg = if swap {
                 let value_copy = args[0].clone();
                 mem::replace(args[0], value_copy)
-            });
+            } else {
+                Dynamic::UNIT
+            };
 
             // Restore the first argument on every exit, including an unwind.
-            defer! { args = (args) if Some(orig_arg) => move |a| *a[0] = orig_arg }
+            defer! { args = (args) if swap => |a| mem::swap(a[0], &mut orig_arg) }
 
             #[cfg(feature = "debugging")]
             if self.is_debugger_registered() {
@@ -615,8 +617,9 @@ impl Engine {
             let result = _result?;
 
             // Check the data size of any `&mut` object, which may be changed.
+            // A copy is discarded, so there is no need to check it.
             #[cfg(not(feature = "unchecked"))]
-            if is_ref_mut && !args.is_empty() {
+            if is_ref_mut && !swap && !args.is_empty() {
                 self.check_data_size(&*args[0], pos)?;
             }
 
@@ -848,12 +851,14 @@ impl Engine {
                     let swap = is_ref_mut && !args.is_empty();
 
                     // Leave a copy in place of the first argument
-                    let orig_arg = swap.then(|| {
+                    let mut orig_arg = if swap {
                         let value_copy = args[0].clone();
                         mem::replace(args[0], value_copy)
-                    });
+                    } else {
+                        Dynamic::UNIT
+                    };
 
-                    defer! { args = (args) if Some(orig_arg) => move |a| *a[0] = orig_arg }
+                    defer! { args = (args) if swap => |a| mem::swap(a[0], &mut orig_arg) }
 
                     self.call_script_fn(global, caches, scope, None, env, fn_def, args, true, pos)
                 }
