@@ -290,3 +290,43 @@ fn a_kept_closure_keeps_the_imports_of_its_script() {
 
     assert_eq!(f.call::<String>(&engine, &ast, ()).unwrap(), "from m");
 }
+
+/// A method call holds its receiver for write, so a closure that reads the same
+/// variable meanwhile is a data race, whatever it does with the value.
+#[test]
+#[cfg(not(feature = "no_closure"))]
+#[cfg(not(feature = "unchecked"))] // Rhai does not check for data races
+fn reading_a_variable_held_by_a_method_call() {
+    let engine = corpus::engine();
+
+    for body in [
+        "a",
+        "let b = a; b",
+        "for y in a { }",
+        "`${a}`",
+        "a + 1",
+        "1 + a",
+        "a == a",
+        "a && true",
+        "if a { 1 }",
+        "switch a { 1 => 1, _ => 3 }",
+        "0..a",
+        "[a]",
+        "len(a)",
+        "#{ p: 1 }[a]",
+        "() ?? a",
+        "let g = || a; g.call()",
+    ] {
+        // One closure further in, and in the callback itself.
+        for source in [format!("let a = [1, 2]; let f = || {{ {body} }}; a.map(|x| f.call()); 1"), format!("let a = [1, 2]; a.map(|x| {{ {body} }}); 1")] {
+            let ast = engine.compile(&source).unwrap();
+            let program = Compiler::new().compile(&ast).into_shared();
+            let walked = engine.eval_ast::<Dynamic>(&ast).unwrap_err();
+            let ran = Vm::new(&engine).eval_with_callbacks(&mut Scope::new(), &program).unwrap_err();
+
+            for err in [walked, ran] {
+                assert!(matches!(err.unwrap_inner(), rhai::EvalAltResult::ErrorDataRace(..)), "{source}: {err:?}");
+            }
+        }
+    }
+}

@@ -571,6 +571,103 @@ fn test_module_environ() {
 }
 
 #[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_object"))]
+#[test]
+fn test_module_callback_keeps_environment() {
+    let mut engine = Engine::new();
+
+    let mut resolver = StaticModuleResolver::new();
+    for (name, script) in [("one", "fn num() { 1 } fn base() { 700 } fn run(f) { f.call() }"), ("two", "fn num() { 2 }")] {
+        let ast = engine.compile(script).unwrap();
+        resolver.insert(name, Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap());
+    }
+    engine.set_module_resolver(resolver.clone());
+
+    // The module has its own `VAR`, `helper` and `x`
+    let ast = engine
+        .compile(
+            r#"
+                import "one" as x;
+                const VAR = 0;
+                fn helper() { x::num() }
+                fn own() { global::VAR + 5 }
+                fn run(f) { f.call() }
+                fn run_own(f) { f.call(own) }
+                fn base() { global::VAR + 100 }
+                fn run_base() { x::run(base) }
+            "#,
+        )
+        .unwrap();
+    resolver.insert("m", Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap());
+    engine.set_module_resolver(resolver);
+
+    for (script, expected) in [
+        ("m::run(get)", 42),
+        ("m::run(add.curry(1))", 43),
+        ("m::run(helper)", 12),
+        ("m::run(call_helper)", 12),
+        // Functions of the module keep its environment
+        ("m::run_own(apply)", 5),
+        ("m::run_base()", 100),
+    ] {
+        let script = format!(
+            r#"
+                import "m" as m;
+                import "two" as x;
+
+                const VAR = 42;
+
+                fn get() {{ global::VAR }}
+                fn add(n) {{ global::VAR + n }}
+                fn helper() {{ x::num() + 10 }}
+                fn call_helper() {{ helper() }}
+                fn apply(f) {{ f.call() }}
+                fn base(n) {{ n }}
+
+                {script}
+            "#
+        );
+        assert_eq!(engine.eval::<INT>(&script).unwrap(), expected, "{script}");
+    }
+
+    // Constant defined after the function pointer
+    assert_eq!(engine.eval::<INT>("fn foo() { global::K } let f = foo; const K = 5; f.call()").unwrap(), 5);
+    // The last import wins
+    assert_eq!(engine.eval::<INT>(r#"import "one" as x; import "two" as x; fn num() { x::num() } let f = num; f.call()"#).unwrap(), 2);
+
+    // A function merged from a module keeps its own environment
+    let ast = engine.compile("const VAR = 5; fn foo() { global::VAR }").unwrap();
+    let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap();
+    let ast = AST::new_from_module(module).merge(&engine.compile("let f = foo; f.call()").unwrap());
+    assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 5);
+}
+
+#[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_object"))]
+#[test]
+fn test_module_callback_recursion() {
+    let mut engine = Engine::new();
+    #[cfg(not(feature = "unchecked"))]
+    engine.set_max_call_levels(32);
+    engine.register_fn("num_modules", |ctx: rhai::NativeCallContext| ctx.iter_namespaces().count() as INT);
+
+    let ast = engine.compile("fn run(f, n) { f.call(n) }").unwrap();
+    let mut resolver = StaticModuleResolver::new();
+    resolver.insert("m", Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap());
+    engine.set_module_resolver(resolver);
+
+    // The environment must not double with each level
+    for script in [
+        "fn foo(n) { if n == 0 { num_modules() } else { let f = foo; f.call(n - 1) } } foo(7)",
+        "fn foo(n) { if n == 0 { num_modules() } else { let f = |x| foo(x); f.call(n - 1) } } foo(7)",
+        r#"import "m" as m; fn foo(n) { if n == 0 { num_modules() } else { m::run(foo, n - 1) } } foo(7)"#,
+    ] {
+        let num = engine.eval::<INT>(script).unwrap();
+        assert!(num < 32, "{num} modules: {script}");
+    }
+}
+
+#[cfg(not(feature = "no_function"))]
 #[test]
 fn test_module_closure_keeps_imports() {
     let mut engine = Engine::new();
