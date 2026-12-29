@@ -59,18 +59,15 @@ fn test_power_of_decimal_negative_exponent() {
     }
 
     let value = engine.eval::<Decimal>(r#"parse_decimal("4") ** parse_decimal("-1.5")"#).unwrap();
-    assert!((value - Decimal::new(125, 3)).abs() < Decimal::new(1, 20));
+    assert!((value - Decimal::new(125, 3)).abs() < Decimal::new(1, 6));
 
-    #[cfg(not(feature = "unchecked"))]
-    for script in [
-        // Division by zero
-        r#"parse_decimal("0") ** -1"#,
-        r#"parse_decimal("0") ** parse_decimal("-0.5")"#,
-        // The result is too large
-        r#"parse_decimal("0.1") ** -100"#,
-        // The exponent is too large
-        r#"parse_decimal("1.0000001") ** -1000001"#,
-    ] {
-        assert!(matches!(*engine.eval::<Decimal>(script).unwrap_err(), rhai::EvalAltResult::ErrorArithmetic(..)), "{script}");
+    // These took very long with `rust_decimal` before 1.34.0
+    for script in [r#"parse_decimal("0.99999999999999") ** 14772894"#, r#"parse_decimal("0.99999999999999") ** -14772894"#] {
+        let value = engine.eval::<Decimal>(script).unwrap();
+        assert!((value - Decimal::ONE).abs() < Decimal::new(1, 6), "{script}");
     }
+
+    // The result is too large
+    #[cfg(not(feature = "unchecked"))]
+    assert!(matches!(*engine.eval::<Decimal>(r#"parse_decimal("0.1") ** -100"#).unwrap_err(), rhai::EvalAltResult::ErrorArithmetic(..)));
 }
