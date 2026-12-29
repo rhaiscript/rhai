@@ -445,3 +445,54 @@ fn callback_keeps_constants() {
         assert_eq!(engine.eval::<INT>(&script).expect("must run"), expected, "{script}");
     }
 }
+
+/// An `import` lasts until the end of the block or function it is in, however that is left.
+#[test]
+#[cfg(not(feature = "no_function"))]
+fn imports_go_out_of_scope() {
+    let mut engine = corpus::engine();
+    let mut resolver = StaticModuleResolver::new();
+    for (name, value) in [("a", 1), ("b", 2)] {
+        let mut module = Module::new();
+        module.set_var("K", value as INT);
+        for func in ["which".to_string(), format!("in_{name}")] {
+            rhai::FuncRegistration::new(func)
+                .with_namespace(rhai::FnNamespace::Global)
+                .set_into_module(&mut module, move || value as INT);
+        }
+        module.build_index();
+        resolver.insert(name, module);
+    }
+    engine.set_module_resolver(resolver);
+    #[cfg(not(feature = "no_custom_syntax"))]
+    engine
+        .register_custom_syntax(["swallow", "$block$"], false, |context, inputs| Ok(context.eval_expression_tree(&inputs[0]).unwrap_or_default()))
+        .unwrap();
+
+    for inside in [
+        r#"{ import "b" as m; which(); which(); }"#,
+        r#"which(); which(); { import "b" as m; if which() != 2 { throw; } }"#,
+        r#"let x = { let y = 1; import "b" as m; y };"#,
+        r#"for i in 0..3 { import "b" as m; if i == 1 { break; } }"#,
+        r#"for i in 0..3 { import "b" as m; if i < 2 { continue; } }"#,
+        r#"try { import "b" as m; throw 1; } catch { }"#,
+        r#"f(); fn f() { { import "b" as m; which(); } import "b" as m; }"#,
+        r#"f(); fn f() { { import "b" as m; return; } }"#,
+        // A closure still has the modules that were in scope where it was made.
+        r#"let f = make(); if call(f) != 2 { throw; } fn make() { import "a" as q; import "b" as q; || q::K }"#,
+        r#"let f = make(); for i in 0..3 { try { in_b(); } catch { } } if call(f) != 2 { throw; } fn make() { import "b" as q; || in_b() }"#,
+        // The custom syntax ignores the error.
+        #[cfg(not(feature = "no_custom_syntax"))]
+        r#"swallow { import "b" as m; no_such(); };"#,
+        #[cfg(not(feature = "no_object"))]
+        r#"let o = #{ f: make() }; if o.f.call() != 2 { throw; } fn make() { import "b" as q; || q::K }"#,
+    ] {
+        // Afterwards, `m` and `which` are the ones in "a" again.
+        let source = format!(r#"import "a" as m; {inside} m::K * 10 + which()"#);
+        let ast = engine.compile(&source).unwrap();
+        let program = Compiler::new().compile(&ast);
+        assert_eq!(program.residual_count(), 0, "{source}");
+        assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 11, "walker: {source}");
+        assert_eq!(rhai::grain::Vm::new(&engine).eval(&program).unwrap().as_int(), Ok(11), "{source}");
+    }
+}

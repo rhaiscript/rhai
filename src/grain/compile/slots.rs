@@ -15,6 +15,9 @@ use std::prelude::v1::*;
 #[derive(Debug, Default)]
 pub(crate) struct Slots {
     names: Vec<ImmutableString>,
+    /// Where each module that a block has to drop at its end is imported.
+    #[cfg(not(feature = "no_module"))]
+    pub(crate) imports: Vec<u32>,
 }
 
 impl Slots {

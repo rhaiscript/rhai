@@ -697,6 +697,11 @@ pub enum Op {
     /// dropped.
     UnwindTo(u16),
 
+    /// Drop the last `.0` imported modules.
+    ///
+    /// The number is fixed because control only gets past an `import` that ran.
+    UnwindImports(u32),
+
     /// Count one operation against
     /// [`Engine::max_operations`][crate::Engine::set_max_operations], and give
     /// [`Engine::on_progress`][crate::Engine::on_progress] a chance to terminate.

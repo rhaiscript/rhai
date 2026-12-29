@@ -399,6 +399,7 @@ impl Lowering {
             Lowered::Value => {}
         }
 
+        self.unwind_imports(0);
         self.emit(Op::Return);
         !self.defeated
     }
@@ -1584,6 +1585,7 @@ impl Lowering {
                     self.pop_handlers(loop_handlers);
                     self.drop_iterators(loop_iters - usize::from(owns_iterator));
                     self.emit(Op::UnwindTo(break_depth));
+                    self.unwind_imports(continue_target);
                     let site = self.emit_jump();
                     self.loops.last_mut().expect("checked").breaks.push(site);
                 } else {
@@ -1595,6 +1597,7 @@ impl Lowering {
                     self.pop_handlers(loop_handlers);
                     self.drop_iterators(loop_iters);
                     self.emit(Op::UnwindTo(continue_depth));
+                    self.unwind_imports(continue_target);
                     self.emit(Op::Jump(continue_target));
                 }
 
@@ -1627,6 +1630,7 @@ impl Lowering {
                     let depth = u16::try_from(depth).expect("slot count is bounded");
                     self.emit(Op::UnwindTo(depth));
                 }
+                self.unwind_imports(0);
                 self.emit(Op::Return);
                 Lowered::Empty
             }
@@ -1660,6 +1664,10 @@ impl Lowering {
                 let (expr, alias) = &**payload;
                 self.expression(expr);
                 let alias = self.push_name(alias.name.clone());
+                // At the global level it stays.
+                if self.level > 0 {
+                    self.slots.imports.push(self.here());
+                }
                 self.emit_at(Op::Import { alias }, *pos);
                 Lowered::Empty
             }
@@ -2287,6 +2295,7 @@ impl Lowering {
     /// block, or one ending in a declaration or an assignment. Whoever reads the
     /// block's value materializes the unit; whoever discards it does neither.
     fn block(&mut self, statements: &[Stmt]) -> Lowered {
+        let start = self.here();
         let depth = self.slots.depth();
         let saved_level = self.level;
         self.level += 1;
@@ -2315,6 +2324,9 @@ impl Lowering {
         };
 
         self.unwind_to(depth);
+        self.unwind_imports(start);
+        #[cfg(not(feature = "no_module"))]
+        self.slots.imports.retain(|&at| at < start);
         self.level = saved_level;
         lowered
     }
@@ -2357,6 +2369,15 @@ impl Lowering {
             let depth = u16::try_from(depth).expect("slot count is bounded");
             self.emit(Op::UnwindTo(depth));
             self.slots.unwind_to(depth as usize);
+        }
+    }
+
+    /// The same for the modules imported from the instruction at `start` on. For a loop, that is
+    /// its `continue` target, which comes before its body.
+    fn unwind_imports(&mut self, _start: u32) {
+        #[cfg(not(feature = "no_module"))]
+        if let count @ 1.. = self.slots.imports.iter().filter(|&&i| i >= _start).count() {
+            self.emit(Op::UnwindImports(count as u32));
         }
     }
 

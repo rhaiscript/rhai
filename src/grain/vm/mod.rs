@@ -465,6 +465,8 @@ struct Handler {
     operands: usize,
     scope_len: usize,
     iters: usize,
+    #[cfg(not(feature = "no_module"))]
+    imports: usize,
     /// Set once the catch block is running, holding the error it caught. That
     /// is what a bare `throw;` in the catch block re-raises, and its presence
     /// is what tells an escaping error it is leaving a catch rather than
@@ -717,9 +719,14 @@ impl<'e> Vm<'e> {
 
         let saved_this = mem::replace(&mut self.this, this);
         let saved_scope = scope.len();
+        #[cfg(not(feature = "no_module"))]
+        let saved_imports = self.global.num_imports();
         let mut reached = chunk.entry() as usize;
         let result = self.execute(program, scope, chunk, base, &mut reached);
         scope.rewind(saved_scope);
+        // The custom syntax may ignore an error, which skips the unwinding.
+        #[cfg(not(feature = "no_module"))]
+        self.truncate_imports(saved_imports);
         (result, mem::replace(&mut self.this, saved_this))
     }
 
@@ -1666,6 +1673,8 @@ impl<'e> Vm<'e> {
             let at = self.stack.len();
             self.stack.extend(pointer.curry().iter().cloned());
             self.stack.extend(args.iter_mut().map(|arg| arg.take()));
+            #[cfg(not(any(feature = "no_module", feature = "no_function")))]
+            let imports = self.restore_imports(&pointer);
             let (result, returned) = self.call_compiled_with_this(
                 program,
                 pointer.fn_name(),
@@ -1677,6 +1686,8 @@ impl<'e> Vm<'e> {
                 pos,
                 bound.take(),
             );
+            #[cfg(not(any(feature = "no_module", feature = "no_function")))]
+            self.truncate_imports(imports);
             self.stack.truncate(at);
             bound = returned;
             result
@@ -2488,6 +2499,8 @@ impl<'e> Vm<'e> {
                 &mut *scope
             };
 
+            #[cfg(not(any(feature = "no_module", feature = "no_function")))]
+            let imports = self.restore_imports(&pointer);
             let (result, returned) = self.call_compiled_with_this(
                 program,
                 pointer.fn_name(),
@@ -2499,6 +2512,8 @@ impl<'e> Vm<'e> {
                 pos,
                 bound.take(),
             );
+            #[cfg(not(any(feature = "no_module", feature = "no_function")))]
+            self.truncate_imports(imports);
             bound = returned;
             result
         } else {
@@ -3728,6 +3743,8 @@ impl<'e> Vm<'e> {
 
         let (target, catch_var) = (handler.target, handler.catch_var);
         let (operands, scope_len, iters) = (handler.operands, handler.scope_len, handler.iters);
+        #[cfg(not(feature = "no_module"))]
+        let imports = handler.imports;
 
         let mut err = err;
         let value = self.catch_value(&mut err, catch_var.is_some());
@@ -3736,6 +3753,8 @@ impl<'e> Vm<'e> {
         self.stack.truncate(operands);
         self.iterators.truncate(iters);
         scope.rewind(scope_len);
+        #[cfg(not(feature = "no_module"))]
+        self.truncate_imports(imports);
 
         if let Some(index) = catch_var {
             let name = program
@@ -3756,6 +3775,34 @@ impl<'e> Vm<'e> {
 
         self.handlers.last_mut().expect("checked").caught = Some(err);
         Ok(target)
+    }
+
+    /// Drop all imported modules but the first `len`.
+    #[cfg(not(feature = "no_module"))]
+    fn truncate_imports(&mut self, len: usize) {
+        if self.global.num_imports() > len {
+            self.global.truncate_imports(len);
+            // Calls to functions that they export globally may be cached.
+            self.caches.fn_resolution_cache_mut().clear();
+        }
+    }
+
+    /// Bring back the modules a closure had in scope where it was made, in case that block has
+    /// ended. Returns how many there were before.
+    #[cfg(not(any(feature = "no_module", feature = "no_function")))]
+    fn restore_imports(&mut self, pointer: &FnPtr) -> usize {
+        let len = self.global.num_imports();
+
+        // Skip those still in scope, or they pile up at each level of a recursion.
+        for (name, module) in pointer.env.iter().flat_map(|env| &env.imports) {
+            if !(self.global.scan_imports_raw())
+                .any(|(n, m)| Shared::ptr_eq(m, module) && n == name)
+            {
+                self.global.push_import(name.clone(), module.clone());
+                self.caches.fn_resolution_cache_mut().clear();
+            }
+        }
+        len
     }
 
     /// What the `catch`` variable is bound to.
@@ -4902,6 +4949,12 @@ impl<'e> Vm<'e> {
                     scope.rewind(target);
                 }
 
+                #[cfg(not(feature = "no_module"))]
+                code::tag::UNWIND_IMPORTS => {
+                    let count = small(1)? as usize;
+                    self.truncate_imports(self.global.num_imports().saturating_sub(count));
+                }
+
                 code::tag::TICK => self.engine.track_operation(&mut self.global, pos())?,
 
                 code::tag::CHECKPOINT => self.unwind_floor = scope.len(),
@@ -4930,6 +4983,8 @@ impl<'e> Vm<'e> {
                         operands: self.stack.len(),
                         scope_len: scope.len(),
                         iters: self.iterators.len(),
+                        #[cfg(not(feature = "no_module"))]
+                        imports: self.global.num_imports(),
                         caught: None,
                     });
                 }
@@ -5090,6 +5145,8 @@ impl<'e> Vm<'e> {
                         m.build_index();
                         self.global.push_import(alias, m);
                     }
+                    // A function it exports globally may shadow a cached one.
+                    self.caches.fn_resolution_cache_mut().clear();
                 }
 
                 code::tag::THROW => {
