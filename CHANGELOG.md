@@ -7,6 +7,7 @@ Version 1.29.0
 Bug fixes
 ---------
 
+* Array `pad` now checks `max_string_size` and `max_map_size` before allocating, even when `max_array_size` is not set, so replicating a string/map padding item cannot allocate past those limits first.
 * Rhai Grain now returns a data race error, instead of panicking, when a closure reads a variable while a method call on it is running (thanks [`@alex00010`](https://github.com/alex00010) [`#1300`](https://github.com/rhaiscript/rhai/pull/1300)).
 * A script function passed by name to a function in an imported module (e.g. `m::run(foo)`) once again runs with the constants, functions and imports of its own script, instead of those of the module (thanks [`@alex00010`](https://github.com/alex00010) [`#1297`](https://github.com/rhaiscript/rhai/pull/1297)).
 * Deserializing an object map into a Rust type with `serde` no longer fails when a property that the type does not have holds a function pointer, a timestamp, a custom type or a shared value (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1298`](https://github.com/rhaiscript/rhai/pull/1298)).
