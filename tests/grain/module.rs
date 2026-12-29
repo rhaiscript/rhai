@@ -481,6 +481,11 @@ fn imports_go_out_of_scope() {
         // A closure still has the modules that were in scope where it was made.
         r#"let f = make(); if call(f) != 2 { throw; } fn make() { import "a" as q; import "b" as q; || q::K }"#,
         r#"let f = make(); for i in 0..3 { try { in_b(); } catch { } } if call(f) != 2 { throw; } fn make() { import "b" as q; || in_b() }"#,
+        // They come after the ones in scope where it is called.
+        r#"let f = || m::K * 10 + which(); { import "b" as m; which(); if call(f) != 11 || which() != 2 { throw; } }"#,
+        r#"let f = make(); import "a" as p; { import "b" as q; if call(f) != 11 { throw; } } fn make() { import "b" as q; import "a" as q; || q::K * 10 + which() }"#,
+        // A function called by its name uses the ones in scope at the call.
+        r#"let f = Fn("p"); { import "b" as m; if call(f) != 2 { throw; } } fn p() { which() }"#,
         // The custom syntax ignores the error.
         #[cfg(not(feature = "no_custom_syntax"))]
         r#"swallow { import "b" as m; no_such(); };"#,

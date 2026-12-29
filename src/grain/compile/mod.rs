@@ -321,6 +321,9 @@ struct Lowering {
     #[cfg(not(feature = "no_custom_syntax"))]
     custom_syntax: Vec<CustomSyntaxSite>,
     slots: Slots,
+    /// Where each module that a block has to drop at its end is imported.
+    #[cfg(not(feature = "no_module"))]
+    imports: Vec<u32>,
     /// What level the statement currently being lowered belongs at:
     /// the global level is level zero.
     level: usize,
@@ -897,6 +900,8 @@ impl Lowering {
         let first_op = self.code.len();
         let first_residual = self.residuals.len();
         let saved_slots = std::mem::take(&mut self.slots);
+        #[cfg(not(feature = "no_module"))]
+        let saved_imports = std::mem::take(&mut self.imports);
         let saved_loops = std::mem::take(&mut self.loops);
         let saved_level = self.level;
         self.level += 1;
@@ -938,6 +943,10 @@ impl Lowering {
         let lowered = self.program(body.statements(), false);
 
         self.slots = saved_slots;
+        #[cfg(not(feature = "no_module"))]
+        {
+            self.imports = saved_imports;
+        }
         self.loops = saved_loops;
         self.level = saved_level;
         self.defeated = saved_defeated;
@@ -1666,7 +1675,7 @@ impl Lowering {
                 let alias = self.push_name(alias.name.clone());
                 // At the global level it stays.
                 if self.level > 0 {
-                    self.slots.imports.push(self.here());
+                    self.imports.push(self.here());
                 }
                 self.emit_at(Op::Import { alias }, *pos);
                 Lowered::Empty
@@ -2326,7 +2335,7 @@ impl Lowering {
         self.unwind_to(depth);
         self.unwind_imports(start);
         #[cfg(not(feature = "no_module"))]
-        self.slots.imports.retain(|&at| at < start);
+        self.imports.retain(|&at| at < start);
         self.level = saved_level;
         lowered
     }
@@ -2376,7 +2385,7 @@ impl Lowering {
     /// its `continue` target, which comes before its body.
     fn unwind_imports(&mut self, _start: u32) {
         #[cfg(not(feature = "no_module"))]
-        if let count @ 1.. = self.slots.imports.iter().filter(|&&i| i >= _start).count() {
+        if let count @ 1.. = self.imports.iter().filter(|&&i| i >= _start).count() {
             self.emit(Op::UnwindImports(count as u32));
         }
     }

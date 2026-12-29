@@ -3787,20 +3787,26 @@ impl<'e> Vm<'e> {
         }
     }
 
-    /// Bring back the modules a closure had in scope where it was made, in case that block has
-    /// ended. Returns how many there were before.
+    /// Bring back the modules a closure had in scope where it was made, in the same order.
+    /// Returns how many there were before.
     #[cfg(not(any(feature = "no_module", feature = "no_function")))]
     fn restore_imports(&mut self, pointer: &FnPtr) -> usize {
         let len = self.global.num_imports();
+        // A function called by its name uses the ones in scope at the call.
+        let env = pointer.env.as_ref().filter(|_| pointer.is_anonymous());
+        let imports = env.map_or(&[][..], |env| &env.imports);
 
-        // Skip those still in scope, or they pile up at each level of a recursion.
-        for (name, module) in pointer.env.iter().flat_map(|env| &env.imports) {
-            if !(self.global.scan_imports_raw())
-                .any(|(n, m)| Shared::ptr_eq(m, module) && n == name)
-            {
+        // Usually they are already the last ones.
+        let in_scope = len >= imports.len()
+            && (self.global.scan_imports_raw().skip(len - imports.len()))
+                .zip(imports)
+                .all(|((n, m), (name, module))| n == name && Shared::ptr_eq(m, module));
+
+        if !in_scope {
+            for (name, module) in imports {
                 self.global.push_import(name.clone(), module.clone());
-                self.caches.fn_resolution_cache_mut().clear();
             }
+            self.caches.fn_resolution_cache_mut().clear();
         }
         len
     }
