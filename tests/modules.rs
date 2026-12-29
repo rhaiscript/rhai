@@ -748,6 +748,57 @@ fn test_module_closure_keeps_imports() {
     assert_eq!(f.call::<String>(&engine, &ast, ()).unwrap(), "from m");
 }
 
+#[test]
+fn test_module_repeated_import_alias() {
+    let mut engine = Engine::new();
+
+    let mut resolver = StaticModuleResolver::new();
+    for (name, num) in [("one", 1 as INT), ("two", 2), ("three", 3)] {
+        let mut module = Module::new();
+        module.set_var("NUM", num);
+        module.set_native_fn("num", move || Ok(num));
+        module.set_native_fn("add", move |x: INT| Ok(x + num));
+        resolver.insert(name, module);
+    }
+    engine.set_module_resolver(resolver);
+
+    #[cfg(not(feature = "no_optimize"))]
+    let levels = [rhai::OptimizationLevel::None, rhai::OptimizationLevel::Simple, rhai::OptimizationLevel::Full];
+    #[cfg(feature = "no_optimize")]
+    let levels = [()];
+
+    for level in levels {
+        #[cfg(not(feature = "no_optimize"))]
+        engine.set_optimization_level(level);
+        #[cfg(feature = "no_optimize")]
+        let _ = level;
+
+        // The last import of `m` in scope wins
+        for (script, expected) in [
+            // Same level
+            (r#"import "two" as m; m::num()"#, 2),
+            (r#"import "two" as m; m::add(40)"#, 42),
+            (r#"import "two" as m; m::NUM"#, 2),
+            (r#"import "two" as m; import "three" as m; m::num()"#, 3),
+            (r#"import "three" as n; import "two" as m; m::num() * 10 + n::num()"#, 23),
+            // Nested block
+            (r#"{ import "two" as m; m::num() }"#, 2),
+            (r#"{ import "two" as m; import "three" as n; m::NUM * 10 + n::NUM }"#, 23),
+            (r#"if m::num() == 1 { import "two" as m; m::num() } else { 0 }"#, 2),
+            (r#"let x = 0; for i in 0..2 { x = x * 100 + m::num() * 10; import "two" as m; x += m::num(); } x"#, 1212),
+            // The outer `m` is back after the block
+            (r#"let x = { import "two" as m; m::num() }; x * 10 + m::num()"#, 21),
+            #[cfg(not(feature = "no_function"))]
+            (r#"let f = || { import "two" as m; import "three" as m; m::num() }; call(f) * 10 + m::num()"#, 31),
+            #[cfg(not(feature = "no_function"))]
+            (r#"fn foo() { import "two" as m; import "three" as m; m::num() } foo() * 10 + m::num()"#, 31),
+        ] {
+            let script = format!(r#"import "one" as m; {script}"#);
+            assert_eq!(engine.eval::<INT>(&script).unwrap(), expected, "{script}");
+        }
+    }
+}
+
 #[cfg(not(feature = "no_function"))]
 #[cfg(not(feature = "no_closure"))]
 #[cfg(not(feature = "no_object"))]

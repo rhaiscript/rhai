@@ -234,7 +234,7 @@ impl<'a, 't, 'f> ParseState<'a, 't, 'f> {
         self.imports
             .iter()
             .rev()
-            .rposition(|n| n == name)
+            .position(|n| n == name)
             .and_then(|i| NonZeroUsize::new(i + 1))
     }
 }
