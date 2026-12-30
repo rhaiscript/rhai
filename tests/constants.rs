@@ -18,11 +18,21 @@ fn test_constant() {
     ));
 
     #[cfg(not(feature = "no_object"))]
-    #[cfg(not(feature = "no_optimize"))]
-    assert!(matches!(
-        *engine.run("const x = #{}; x.p = 42;").expect_err("expects error"),
-        EvalAltResult::ErrorAssignmentToConstant(x, ..) if x == ""
-    ));
+    for script in [
+        "const x = #{}; x.p = 42;",
+        "const x = #{p: 1}; x.p += 42;",
+        #[cfg(not(feature = "no_index"))]
+        "const x = #{p: 1}; x[\"p\"] = 42;",
+        "const x = #{p: #{q: 1}}; x.p.q = 42;",
+    ] {
+        assert!(
+            matches!(
+                *engine.run(script).expect_err("expects error"),
+                EvalAltResult::ErrorAssignmentToConstant(x, ..) if x == "x"
+            ),
+            "{script}"
+        );
+    }
 }
 
 #[test]
