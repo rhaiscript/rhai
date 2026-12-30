@@ -399,6 +399,20 @@ fn test_module_export() {
 }
 
 #[test]
+fn test_module_export_reused_variable() {
+    let engine = Engine::new();
+
+    // `export let x` replaces the first `x`, which is not the last variable in the scope.
+    for script in ["let x = 1; let y = 2; export let x = 42;", "let x = 1; let y = 2; export const x = 42;"] {
+        let ast = engine.compile(script).unwrap();
+        let module = Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap();
+
+        assert_eq!(module.get_var_value::<INT>("x"), Some(42), "{script}");
+        assert!(!module.contains_var("y"), "{script}");
+    }
+}
+
+#[test]
 fn test_module_str() {
     fn test_fn(input: ImmutableString) -> Result<INT, Box<EvalAltResult>> {
         Ok(input.len() as INT)
