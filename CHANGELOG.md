@@ -7,6 +7,7 @@ Version 1.29.0
 Bug fixes
 ---------
 
+* Joining two characters with `+=` now checks `max_string_size` just like `+` (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1309`](https://github.com/rhaiscript/rhai/pull/1309)).
 * Rhai and Rhai Grain's `call_fn_with_options` now matches a typed function (if the `this` pointer is bound) before falling back to an untyped function ([`@1302`](https://github.com/rhaiscript/rhai/pull/1302)).
 * Rhai Grain's `call_fn_with_options` can now expose compiled functions to native callbacks with `CallFnOptions::with_callbacks` or `CallFnOptions::with_lazy_callbacks` ([`@1302`](https://github.com/rhaiscript/rhai/pull/1302)).
 * Rhai Grain now returns a data race error, instead of panicking, when a closure reads a variable while a method call on it is running (thanks [`@alex00010`](https://github.com/alex00010) [`#1300`](https://github.com/rhaiscript/rhai/pull/1300)).
@@ -15,9 +16,13 @@ Bug fixes
 * In Rhai Grain, `is_def_var` and `is_def_fn` now work properly when the name is held in a variable (e.g. `is_def_var(name)`), instead of failing with `Function not found` or returning `false` (thanks [`@regueiroangel`](https://github.com/regueiroangel) [`#1305`](https://github.com/rhaiscript/rhai/pull/1305)).
 * Compiling custom syntax to Rhai Grain no longer panics when the code around it cannot be compiled, e.g. because it uses `eval` (thanks [`@alex00010`](https://github.com/alex00010) [`#1303`](https://github.com/rhaiscript/rhai/pull/1303)).
 * In Rhai Grain, `break` with a value that comes after a nested loop in the same statement now works properly (thanks [`@gavenren`](https://github.com/gavenren) [`#1292`](https://github.com/rhaiscript/rhai/pull/1292)).
+* `to_int` on a `u64`, `i128` or `u128` that does not fit into an `INT` now returns an overflow error, as for floating-point and decimal numbers, instead of a wrong integer (thanks [`@bardrop`](https://github.com/bardrop) [`#1312`](https://github.com/rhaiscript/rhai/pull/1312)).
 * Array `pad` now checks `max_string_size` and `max_map_size` before allocating, even when `max_array_size` is not set, so replicating a string/map padding item cannot allocate past those limits first (thanks [`@nxn3232-svg`](https://github.com/nxn3232-svg) [`#1307`](https://github.com/rhaiscript/rhai/pull/1307)).
 * Deserializing a `Dynamic` with `serde` no longer reinterprets memory when the target is another type with the same name (e.g. `Dynamic` from a different version of `rhai`). Internal casts between types are now checked, which removes most of the `unsafe` code (thanks [`@Ishant5436`](https://github.com/Ishant5436) [`#1299`](https://github.com/rhaiscript/rhai/pull/1299)).
 * Raising a decimal number to a negative power (e.g. `x ** -2`) once again returns the result instead of an `Exponential overflow` error. This was a regression in 1.17.0. The limit of 1 million on the exponent is removed, and `rust_decimal` 1.34.0 or later is now required (thanks [`@harmless-bot`](https://github.com/harmless-bot) [`#1306`](https://github.com/rhaiscript/rhai/pull/1306)).
+* `export let x` and `export const x` now export the new value of `x` when a variable of the same name is already defined earlier in the script, instead of the value of the last variable (thanks [`@taranjotbuilds`](https://github.com/taranjotbuilds) [`#1315`](https://github.com/rhaiscript/rhai/pull/1315)).
+* `Engine::set_max_modules` now stops import cycles (a module that imports itself, or modules that import each other), as documented, instead of overflowing the stack. A module now counts towards the limit while it is loading, so the modules that it imports in turn are checked against the right count (thanks [`@Mort1d`](https://github.com/Mort1d) [`#1310`](https://github.com/rhaiscript/rhai/pull/1310)).
+* In Rhai Grain, a dispatched op-assignment (e.g. `s += [s]`) now checks `max_string_size` against the mutated target, as the AST walker does, instead of letting the value grow past the limit (thanks [`@gofursp`](https://github.com/gofursp) [`#1317`](https://github.com/rhaiscript/rhai/pull/1317)).
 
 Enhancements
 ------------

@@ -165,6 +165,39 @@ fn file_module_resolver_grain_artifact() {
 }
 
 #[test]
+#[cfg(not(feature = "unchecked"))]
+#[cfg(not(feature = "no_std"))]
+#[cfg(any(not(target_family = "wasm"), not(target_os = "unknown")))]
+fn import_cycle_stops_at_max_modules() {
+    let mut engine = corpus::engine();
+
+    let temp_dir = std::env::temp_dir().join(format!("rhai_grain_import_cycle_test_{}", std::process::id()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    for (name, script) in [
+        ("hello", r#"import "world" as x;"#),
+        ("world", r#"import "hello" as x;"#),
+        ("fallback", r#"try { import "missing" as x; throw 1; } catch {} import "inner" as y;"#),
+        ("inner", "export const ANSWER = 42;"),
+    ] {
+        let program = Compiler::new().compile(&engine.compile(script).unwrap());
+        std::fs::write(temp_dir.join(name).with_extension("rgrn"), program.write().unwrap()).unwrap();
+    }
+
+    engine.set_module_resolver(FileModuleResolver::new_with_path(&temp_dir));
+    engine.set_max_modules(5);
+
+    let err = engine.run(r#"import "hello" as x;"#).unwrap_err();
+    assert!(matches!(err.unwrap_inner(), EvalAltResult::ErrorTooManyModules(..)));
+
+    // A module that fails to load does not count
+    engine.set_max_modules(2);
+    engine.run(r#"import "fallback" as x;"#).unwrap();
+
+    let _ = std::fs::remove_dir_all(temp_dir);
+}
+
+#[test]
 #[cfg(not(feature = "no_function"))]
 #[cfg(not(feature = "no_index"))]
 #[cfg(not(feature = "no_object"))]
