@@ -24,6 +24,20 @@ macro_rules! gen_conv_functions {
             FuncRegistration::new(stringify!($func_name)).set_into_module($mod_name, |x: $arg_type| -> $result_type { x.into() });
         )*
     };
+    // For types with values that do not fit into the result type
+    ($mod_name:ident => $func_name:ident ( $($arg_type:ident),+ ) .try_into() -> $result_type:ident) => {
+        $(
+            FuncRegistration::new(stringify!($func_name)).set_into_module($mod_name, |x: $arg_type| -> RhaiResultOf<$result_type> {
+                if cfg!(feature = "unchecked") {
+                    return Ok(x as $result_type);
+                }
+
+                $result_type::try_from(x).map_err(|_| {
+                    ERR::ErrorArithmetic(format!("Integer overflow: {}({x})", stringify!($func_name)), Position::NONE).into()
+                })
+            });
+        )*
+    };
 }
 
 def_package! {
@@ -40,10 +54,11 @@ def_package! {
         #[cfg(not(feature = "only_i32"))]
         #[cfg(not(feature = "only_i64"))]
         {
-            gen_conv_functions!(lib => to_int(i8, u8, i16, u16, i32, u32, i64, u64) -> INT);
+            gen_conv_functions!(lib => to_int(i8, u8, i16, u16, i32, u32, i64) -> INT);
+            gen_conv_functions!(lib => to_int(u64).try_into() -> INT);
 
             #[cfg(not(target_family = "wasm"))]
-            gen_conv_functions!(lib => to_int(i128, u128) -> INT);
+            gen_conv_functions!(lib => to_int(i128, u128).try_into() -> INT);
         }
 
         #[cfg(not(feature = "no_float"))]
