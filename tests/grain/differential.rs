@@ -67,6 +67,75 @@ fn run_vm(engine: &Engine, source: &str) -> Outcome {
     Outcome { result, scope: snapshot_scope(&scope) }
 }
 
+#[cfg(not(any(feature = "no_function", feature = "no_index", feature = "no_object")))]
+#[test]
+fn indexer_method_write_back_matches_rhai() {
+    use rhai::INT;
+
+    #[derive(Clone, Debug)]
+    struct Object(INT);
+    #[derive(Clone, Debug)]
+    struct Container {
+        object: Object,
+        writes: INT,
+    }
+
+    let mut engine = Engine::new();
+    engine
+        .register_type_with_name::<Object>("Object")
+        .register_fn("container", || Container { object: Object(1), writes: 0 })
+        .register_indexer_get(|c: &mut Container, _: INT| c.object.clone())
+        .register_indexer_set(|c: &mut Container, _: INT, value: Dynamic| {
+            c.writes += 1;
+            if let Some(object) = value.try_cast::<Object>() {
+                c.object = object;
+            }
+        })
+        .register_get_set(
+            "object",
+            |c: &mut Container| c.object.clone(),
+            |c: &mut Container, value: Object| {
+                c.writes += 1;
+                c.object = value;
+            },
+        )
+        .register_get_set("value", |o: &mut Object| o.0, |o: &mut Object, value: INT| o.0 = value)
+        .register_fn("writes", |c: &mut Container| c.writes)
+        .register_fn("value", |c: &mut Container| c.object.0)
+        .register_fn("native_mut", |o: &mut Object| o.0 += 1)
+        .register_fn("native_value", |_: Object| ());
+
+    for (script, expected) in [
+        ("fn Object.foo() { this.value += 1; } let obj = container(); obj[0].foo(); obj.writes() * 10 + obj.value()", "1"),
+        ("fn foo() { this.value += 1; } let obj = container(); obj[0].foo(); obj.writes() * 10 + obj.value()", "1"),
+        ("fn foo() { this.value += 1; } let obj = container(); obj[0].call(foo); obj.writes() * 10 + obj.value()", "1"),
+        ("fn Object.foo() { this.value += 1; } let obj = container(); obj.object.foo(); obj.writes() * 10 + obj.value()", "1"),
+        ("fn Object.foo() {} let obj = container(); obj[0].foo(); obj.writes() * 10 + obj.value()", "1"),
+        ("fn Object.foo() { this.value += 1; } let obj = container(); let item = obj[0]; item.foo(); item.value", "2"),
+        ("fn Object.foo() { this.value += 1; } let obj = container(); let items = [obj[0]]; items[0].foo(); items[0].value", "2"),
+        ("let obj = container(); obj[0].native_value(); obj.writes() * 10 + obj.value()", "1"),
+        ("let obj = container(); obj[0].native_mut(); obj.writes() * 10 + obj.value()", "12"),
+        ("let obj = container(); obj[0].call(Fn(\"native_mut\")); obj.writes() * 10 + obj.value()", "12"),
+        ("let obj = container(); obj[0].value = 7; obj.writes() * 10 + obj.value()", "17"),
+        ("fn Object.foo() { this.value += 1; } let obj = container(); let item = obj[0]; item.foo(); obj[0] = item; obj.writes() * 10 + obj.value()", "12"),
+    ] {
+        let stock = run_stock(&engine, script);
+        assert_eq!(stock.result.as_deref(), Ok(expected), "{script}");
+        assert_eq!(run_vm(&engine, script), stock, "{script}");
+    }
+
+    #[cfg(not(feature = "no_module"))]
+    {
+        let ast = engine.compile("fn Object.external() { this.value += 1; }").unwrap();
+        let module = rhai::Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap();
+        engine.register_global_module(module.into());
+        let script = "let obj = container(); obj[0].external(); obj.writes() * 10 + obj.value()";
+        let stock = run_stock(&engine, script);
+        assert_eq!(stock.result.as_deref(), Ok("1"));
+        assert_eq!(run_vm(&engine, script), stock);
+    }
+}
+
 #[cfg(not(feature = "no_function"))]
 #[cfg(not(feature = "no_module"))]
 #[test]

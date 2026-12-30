@@ -24,13 +24,10 @@ pub struct Case {
 
 /// A host type with a getter, a setter, an indexer and both kinds of method.
 ///
-/// Registered so the corpus can reach the one part of the chain walker that is
-/// conservative rather than exact. Arrays and maps hand out references, so a
-/// mutation partway down a chain lands in them and nothing needs writing back.
-/// A getter hands back a *value*, so `w.inner.level = 1` mutates a temporary
-/// and the setter is the only way home — and Rhai decides whether to call it
-/// from `func.is_method()`, which the VM cannot see and therefore approximates.
-/// Without a host type in the engine, nothing here is ever exercised.
+/// Arrays and maps hand out references, so a mutation partway down a chain
+/// lands in them. A getter hands back a *value*, so `w.inner.level = 1`
+/// mutates a temporary and the setter is the only way home. Without a host
+/// type in the engine, nothing here is ever exercised.
 /// Held as `INT` rather than `i64` throughout: `only_i32` narrows the script
 /// integer, and a host type registered against the wider one would take a type
 /// no script under that build can produce.

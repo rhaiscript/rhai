@@ -13,6 +13,7 @@ Bug fixes
 * Appending a character to a BLOB with `+=` now counts all its UTF-8 bytes towards `max_array_size` (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1326`](https://github.com/rhaiscript/rhai/pull/1326)).
 * Appending an array with `+=` now checks the maximum array size before the array grows, instead of letting it exceed the limit (thanks [`@Writepro`](https://github.com/Writepro) [`#1318`](https://github.com/rhaiscript/rhai/pull/1318)).
 * Joining two characters with `+=` now checks `max_string_size` just like `+` (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1309`](https://github.com/rhaiscript/rhai/pull/1309)).
+* Rhai Grain now matches the AST walker by not automatically writing getter-returned values back through setters after script-method calls.
 * Rhai and Rhai Grain's `call_fn_with_options` now matches a typed function (if the `this` pointer is bound) before falling back to an untyped function ([`@1302`](https://github.com/rhaiscript/rhai/pull/1302)).
 * Rhai Grain's `call_fn_with_options` can now expose compiled functions to native callbacks with `CallFnOptions::with_callbacks` or `CallFnOptions::with_lazy_callbacks` ([`@1302`](https://github.com/rhaiscript/rhai/pull/1302)).
 * Rhai Grain now returns a data race error, instead of panicking, when a closure reads a variable while a method call on it is running (thanks [`@alex00010`](https://github.com/alex00010) [`#1300`](https://github.com/rhaiscript/rhai/pull/1300)).
