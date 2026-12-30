@@ -45,6 +45,15 @@ fn test_map_template_size() {
 }
 
 #[test]
+fn test_char_assignment_string_size() {
+    let mut engine = Engine::new();
+    engine.set_fast_operators(true).set_max_string_size(3);
+
+    assert_eq!(engine.eval::<String>("let c = 'R'; c += 'ï'; c").unwrap(), "Rï");
+    assert!(matches!(*engine.run("let c = 'ï'; c += 'ï';").unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
+}
+
+#[test]
 fn test_max_string_size() {
     let mut engine = Engine::new();
     engine.set_max_string_size(10);
