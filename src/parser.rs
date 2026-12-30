@@ -1,6 +1,10 @@
 //! Main module defining the lexer and parser.
 
 use crate::api::options::LangOptions;
+#[cfg(not(feature = "no_index"))]
+use crate::ast::ArrayRest;
+#[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+use crate::ast::Pattern;
 use crate::ast::{
     ASTFlags, BinaryExpr, CaseBlocksList, Expr, FlowControl, FnCallExpr, OpAssignment, Stmt,
     StmtBlock, StmtBlockContainer, SwitchCasesCollection,
@@ -38,6 +42,10 @@ type FnLib = StraightHashMap<Shared<ScriptFuncDef>>;
 
 /// Invalid variable name that acts as a search barrier in a [`Scope`].
 const SCOPE_SEARCH_BARRIER_MARKER: &str = "$ BARRIER $";
+
+/// Symbol for the rest of the items in a destructuring pattern.
+#[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+const PATTERN_REST: &str = "...";
 
 impl PERR {
     /// Make a [`ParseError`] using the current type and position.
@@ -475,6 +483,32 @@ fn parse_var_name(state: &mut ParseState) -> ParseResult<(SmartString, Position)
         (Token::LexError(err), pos) => Err(err.into_err(pos)),
         // Not a variable name
         _ => Err(PERR::VariableExpected.into_err(state.insertion_position())),
+    }
+}
+
+/// Consume the comma after an item in a destructuring pattern, unless the pattern ends there.
+#[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+fn match_pattern_separator(
+    state: &mut ParseState,
+    end: &Token,
+    missing_end: &str,
+) -> ParseResult<()> {
+    match state.input.peek().unwrap() {
+        (Token::Comma, ..) => {
+            eat_token(state.input, &Token::Comma);
+            Ok(())
+        }
+        (token, ..) if token == end => Ok(()),
+        (Token::EOF, ..) => {
+            Err(PERR::MissingToken(end.into(), missing_end.into())
+                .into_err(state.insertion_position()))
+        }
+        (Token::LexError(err), pos) => Err(err.clone().into_err(*pos)),
+        _ => Err(PERR::MissingToken(
+            Token::Comma.into(),
+            "to separate the items of this pattern".into(),
+        )
+        .into_err(state.insertion_position())),
     }
 }
 
@@ -2995,37 +3029,20 @@ impl Engine {
         // let/const... (specified in `var_type`)
         settings.pos = state.input.next().unwrap().1;
 
+        // let pattern ...
+        #[cfg(not(feature = "no_index"))]
+        if let (Token::LeftBracket, ..) = state.input.peek().unwrap() {
+            return self.parse_destructure(state, settings, access, is_export);
+        }
+        #[cfg(not(feature = "no_object"))]
+        if let (Token::MapStart, ..) = state.input.peek().unwrap() {
+            return self.parse_destructure(state, settings, access, is_export);
+        }
+
         // let name ...
         let (name, pos) = parse_var_name(state)?;
 
-        if !self.allow_shadowing() && state.stack.get(&name).is_some() {
-            return Err(PERR::VariableExists(name.into()).into_err(pos));
-        }
-
-        if let Some(ref filter) = self.def_var_filter {
-            let will_shadow = state.stack.get(&name).is_some();
-
-            let global = state
-                .global
-                .get_or_insert_with(|| self.new_global_runtime_state().into());
-
-            global.level = settings.level;
-            let is_const = access == AccessMode::ReadOnly;
-            let info = VarDefInfo::new(&name, is_const, settings.level, will_shadow);
-            let caches = &mut Caches::new();
-            let context = EvalContext::new(self, global, caches, &mut state.stack, None);
-
-            match filter(false, info, context) {
-                Ok(true) => (),
-                Ok(false) => return Err(PERR::ForbiddenVariable(name.into()).into_err(pos)),
-                Err(err) => {
-                    return Err(match *err {
-                        EvalAltResult::ErrorParsing(e, pos) => e.into_err(pos),
-                        _ => PERR::ForbiddenVariable(name.into()).into_err(pos),
-                    })
-                }
-            }
-        }
+        self.check_new_var_name(state, &settings, &name, access, pos)?;
 
         let name = self.get_interned_string(name);
 
@@ -3043,7 +3060,69 @@ impl Engine {
             ASTFlags::empty()
         };
 
-        let (existing, hit_barrier) = state.find_var(&name);
+        let idx = Self::declare_var(state, &name, access, is_export);
+
+        let var_def = (Ident { name, pos }, expr, idx).into();
+
+        Ok(match access {
+            // let name = expr
+            AccessMode::ReadWrite => Stmt::Var(var_def, export, settings.pos),
+            // const name = { expr:constant }
+            AccessMode::ReadOnly => Stmt::Var(var_def, ASTFlags::CONSTANT | export, settings.pos),
+        })
+    }
+
+    /// Check whether a new variable name is allowed.
+    fn check_new_var_name(
+        &self,
+        state: &mut ParseState,
+        settings: &ParseSettings,
+        name: &str,
+        access: AccessMode,
+        pos: Position,
+    ) -> ParseResult<()> {
+        if !self.allow_shadowing() && state.stack.get(name).is_some() {
+            return Err(PERR::VariableExists(name.into()).into_err(pos));
+        }
+
+        if let Some(ref filter) = self.def_var_filter {
+            let will_shadow = state.stack.get(name).is_some();
+
+            let global = state
+                .global
+                .get_or_insert_with(|| self.new_global_runtime_state().into());
+
+            global.level = settings.level;
+            let is_const = access == AccessMode::ReadOnly;
+            let info = VarDefInfo::new(name, is_const, settings.level, will_shadow);
+            let caches = &mut Caches::new();
+            let context = EvalContext::new(self, global, caches, &mut state.stack, None);
+
+            match filter(false, info, context) {
+                Ok(true) => (),
+                Ok(false) => return Err(PERR::ForbiddenVariable(name.into()).into_err(pos)),
+                Err(err) => {
+                    return Err(match *err {
+                        EvalAltResult::ErrorParsing(e, pos) => e.into_err(pos),
+                        _ => PERR::ForbiddenVariable(name.into()).into_err(pos),
+                    })
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Declare a new variable in the [`ParseState`].
+    ///
+    /// Returns the index of the same-named variable in the same block that it replaces, if any.
+    fn declare_var(
+        state: &mut ParseState,
+        name: &ImmutableString,
+        access: AccessMode,
+        is_export: bool,
+    ) -> Option<NonZeroUsize> {
+        let (existing, hit_barrier) = state.find_var(name);
 
         let existing = if !hit_barrier && existing > 0 {
             match state.stack.len() - existing {
@@ -3071,15 +3150,250 @@ impl Engine {
             let index = existing.unwrap_or(state.stack.len() - 1);
             state.stack.add_alias_by_index(index, name.clone());
         }
+        #[cfg(feature = "no_module")]
+        let _ = is_export;
 
-        let var_def = (Ident { name, pos }, expr, idx).into();
+        idx
+    }
 
-        Ok(match access {
-            // let name = expr
-            AccessMode::ReadWrite => Stmt::Var(var_def, export, settings.pos),
-            // const name = { expr:constant }
-            AccessMode::ReadOnly => Stmt::Var(var_def, ASTFlags::CONSTANT | export, settings.pos),
-        })
+    /// Parse a destructuring `let` or `const` statement, after the `let` or `const`.
+    #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+    fn parse_destructure(
+        &self,
+        state: &mut ParseState,
+        settings: ParseSettings,
+        access: AccessMode,
+        is_export: bool,
+    ) -> ParseResult<Stmt> {
+        let mut names = StaticVec::new_const();
+        let mut pattern = self.parse_pattern(state, settings, access, &mut names)?;
+
+        // let pattern = ...
+        match state.input.next().unwrap() {
+            (Token::Equals, ..) => (),
+            (Token::LexError(err), pos) => return Err(err.into_err(pos)),
+            _ => {
+                return Err(PERR::MissingToken(
+                    Token::Equals.into(),
+                    "to give this pattern a value".into(),
+                )
+                .into_err(state.insertion_position()))
+            }
+        }
+
+        // let pattern = expr
+        let expr = self.parse_expr(state, settings.level_up()?)?;
+
+        // The value cannot use the new variables, so declare them afterwards
+        pattern.set_indices(&mut |var| Self::declare_var(state, &var.name, access, is_export));
+
+        let mut options = ASTFlags::empty();
+        options.set(ASTFlags::EXPORTED, is_export);
+        options.set(ASTFlags::CONSTANT, access == AccessMode::ReadOnly);
+
+        Ok(Stmt::Destructure(
+            (pattern, expr).into(),
+            options,
+            settings.pos,
+        ))
+    }
+
+    /// Parse a destructuring pattern.
+    #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+    fn parse_pattern(
+        &self,
+        state: &mut ParseState,
+        settings: ParseSettings,
+        access: AccessMode,
+        names: &mut StaticVec<ImmutableString>,
+    ) -> ParseResult<Pattern> {
+        let settings = settings.level_up()?;
+
+        match state.input.peek().unwrap() {
+            // _
+            (Token::Underscore, ..) => {
+                Ok(Pattern::Skip(eat_token(state.input, &Token::Underscore)))
+            }
+            // [ ...
+            #[cfg(not(feature = "no_index"))]
+            (Token::LeftBracket, ..) => self.parse_array_pattern(state, settings, access, names),
+            // #{ ...
+            #[cfg(not(feature = "no_object"))]
+            (Token::MapStart, ..) => self.parse_map_pattern(state, settings, access, names),
+            // name
+            _ => {
+                let (name, pos) = parse_var_name(state)?;
+                self.new_pattern_var(state, &settings, name, pos, access, names)
+            }
+        }
+    }
+
+    /// Make a new variable in a destructuring pattern.
+    #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+    fn new_pattern_var(
+        &self,
+        state: &mut ParseState,
+        settings: &ParseSettings,
+        name: SmartString,
+        pos: Position,
+        access: AccessMode,
+        names: &mut StaticVec<ImmutableString>,
+    ) -> ParseResult<Pattern> {
+        if names.iter().any(|n| n == name.as_str()) {
+            return Err(PERR::DuplicatedVariable(name.into()).into_err(pos));
+        }
+
+        self.check_new_var_name(state, settings, &name, access, pos)?;
+
+        let name = self.get_interned_string(name);
+        names.push(name.clone());
+
+        Ok(Pattern::Variable(Ident { name, pos }, None))
+    }
+
+    /// Parse an array pattern.
+    #[cfg(not(feature = "no_index"))]
+    fn parse_array_pattern(
+        &self,
+        state: &mut ParseState,
+        settings: ParseSettings,
+        access: AccessMode,
+        names: &mut StaticVec<ImmutableString>,
+    ) -> ParseResult<Pattern> {
+        const MISSING_RBRACKET: &str = "to end this array pattern";
+
+        // [ ...
+        let start_pos = eat_token(state.input, &Token::LeftBracket);
+
+        let mut items = ThinVec::new();
+        let mut rest = None;
+
+        loop {
+            match state.input.peek().unwrap() {
+                (Token::RightBracket, ..) => {
+                    eat_token(state.input, &Token::RightBracket);
+                    break;
+                }
+                // ... or ...name
+                (Token::Reserved(s), pos) if s.as_str() == PATTERN_REST => {
+                    if rest.is_some() {
+                        return Err(PERR::BadInput(LexError::ImproperSymbol(
+                            PATTERN_REST.into(),
+                            "An array pattern can only have one '...'".into(),
+                        ))
+                        .into_err(*pos));
+                    }
+
+                    state.input.next();
+
+                    let keep = !matches!(
+                        state.input.peek().unwrap(),
+                        (Token::Comma | Token::RightBracket, ..)
+                    );
+
+                    rest = Some(ArrayRest {
+                        index: items.len(),
+                        keep,
+                    });
+
+                    if keep {
+                        let (name, pos) = parse_var_name(state)?;
+                        items.push(
+                            self.new_pattern_var(state, &settings, name, pos, access, names)?,
+                        );
+                    }
+                }
+                _ => items.push(self.parse_pattern(state, settings, access, names)?),
+            }
+
+            match_pattern_separator(state, &Token::RightBracket, MISSING_RBRACKET)?;
+        }
+
+        Ok(Pattern::Array(items, rest, start_pos))
+    }
+
+    /// Parse an object map pattern.
+    #[cfg(not(feature = "no_object"))]
+    fn parse_map_pattern(
+        &self,
+        state: &mut ParseState,
+        settings: ParseSettings,
+        access: AccessMode,
+        names: &mut StaticVec<ImmutableString>,
+    ) -> ParseResult<Pattern> {
+        const MISSING_RBRACE: &str = "to end this object map pattern";
+
+        // #{ ...
+        let start_pos = eat_token(state.input, &Token::MapStart);
+
+        let mut items = ThinVec::<(ImmutableString, Pattern)>::new();
+        let mut rest = None;
+
+        loop {
+            let (name, pos, is_var_name) = match state.input.next().unwrap() {
+                (Token::RightBrace, ..) => break,
+                // ...name
+                (Token::Reserved(s), _) if s.as_str() == PATTERN_REST => {
+                    let (name, pos) = parse_var_name(state)?;
+                    let var = self.new_pattern_var(state, &settings, name, pos, access, names)?;
+                    rest = Some(var.into());
+
+                    // The rest must be the last
+                    match_token(state.input, &Token::Comma);
+
+                    match state.input.next().unwrap() {
+                        (Token::RightBrace, ..) => break,
+                        (Token::LexError(err), pos) => return Err(err.into_err(pos)),
+                        _ => {
+                            return Err(PERR::MissingToken(
+                                Token::RightBrace.into(),
+                                MISSING_RBRACE.into(),
+                            )
+                            .into_err(state.insertion_position()))
+                        }
+                    }
+                }
+                (Token::Identifier(s), pos) => (*s, pos, true),
+                (Token::StringConstant(s), pos) => (*s, pos, false),
+                (Token::Reserved(s), pos) if is_valid_identifier(&s) => {
+                    return Err(PERR::Reserved(s.to_string()).into_err(pos));
+                }
+                (Token::LexError(err), pos) => return Err(err.into_err(pos)),
+                (Token::EOF, _) => {
+                    return Err(
+                        PERR::MissingToken(Token::RightBrace.into(), MISSING_RBRACE.into())
+                            .into_err(state.insertion_position()),
+                    )
+                }
+                _ => return Err(PERR::PropertyExpected.into_err(state.insertion_position())),
+            };
+
+            if items.iter().any(|(p, ..)| p == name.as_str()) {
+                return Err(PERR::DuplicatedProperty(name.to_string()).into_err(pos));
+            }
+
+            let property = self.get_interned_string(name.as_str());
+
+            let pattern = if match_token(state.input, &Token::Colon).0 {
+                // property : pattern
+                self.parse_pattern(state, settings, access, names)?
+            } else if is_var_name {
+                // property
+                self.new_pattern_var(state, &settings, name, pos, access, names)?
+            } else {
+                return Err(PERR::MissingToken(
+                    Token::Colon.into(),
+                    format!("to follow the property '{name}' in this object map pattern"),
+                )
+                .into_err(state.insertion_position()));
+            };
+
+            items.push((property, pattern));
+
+            match_pattern_separator(state, &Token::RightBrace, MISSING_RBRACE)?;
+        }
+
+        Ok(Pattern::Map(items, rest, start_pos))
     }
 
     /// Parse an import statement.

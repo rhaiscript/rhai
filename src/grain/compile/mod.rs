@@ -7,6 +7,8 @@ mod slots;
 #[cfg(feature = "no_std")]
 use std::prelude::v1::*;
 
+#[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+use crate::ast::Pattern;
 use crate::ast::{
     ASTFlags, ASTNode, Expr, FlowControl, FnCallExpr, OpAssignment, Stmt, StmtBlock,
     SwitchCasesCollection,
@@ -16,12 +18,17 @@ use crate::engine::KEYWORD_IS_SHARED;
 use crate::engine::{KEYWORD_FN_PTR_CALL, KEYWORD_FN_PTR_CURRY};
 #[cfg(not(feature = "no_function"))]
 use crate::func::{ScriptFuncDef, ScriptFuncPayload};
-use crate::types::{Span, Token};
+use crate::types::{Ident, Span, Token};
+#[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+use crate::StaticVec;
 use crate::{Dynamic, FnAccess, ImmutableString, Position, AST};
+use std::num::NonZeroUsize;
 
 use crate::grain::bytecode::code::{assemble, resolve_switch_targets};
 #[cfg(not(feature = "no_custom_syntax"))]
 use crate::grain::bytecode::CustomSyntaxSite;
+#[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+use crate::grain::bytecode::Unpacking;
 use crate::grain::bytecode::{
     constant_caps, AssignOp, Chain, Chunk, Op, Positions, Receiver, Root, Step, StepFlags, Switch,
     SwitchRange, Tail,
@@ -49,6 +56,20 @@ macro_rules! has_namespace {
         let _ = $payload;
         false
     }};
+}
+
+/// Whether the number of items at every level of a pattern fits an operand.
+#[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+fn fits(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Skip(..) | Pattern::Variable(..) => true,
+        #[cfg(not(feature = "no_index"))]
+        Pattern::Array(items, ..) => items.len() <= u16::MAX as usize && items.iter().all(fits),
+        #[cfg(not(feature = "no_object"))]
+        Pattern::Map(items, ..) => {
+            items.len() <= u16::MAX as usize && items.iter().all(|(.., item)| fits(item))
+        }
+    }
 }
 
 /// Lowers an [`AST`] into a [`Program`].
@@ -986,6 +1007,107 @@ impl Lowering {
         self.emit(Op::Return);
     }
 
+    /// Declare a variable, or replace the one at `index`, with the value on top
+    /// of the operand stack.
+    fn define_var(&mut self, ident: &Ident, index: Option<NonZeroUsize>, flags: ASTFlags) {
+        let is_const = flags.contains(ASTFlags::CONSTANT);
+
+        let slot = if let Some(index) = index {
+            let slot = self.slots.depth() - index.get();
+            let slot = u16::try_from(slot).expect("slot index is within the compiler's range");
+            if is_const && self.level == 0 {
+                // Declare the constant again to update the global module,
+                // then move its value from the new entry into the reused one.
+                //
+                // This is a temporary fix. The next breaking version should
+                // fix this properly.
+                let name = self.push_name(ident.name.clone());
+                self.emit(Op::DeclareLocal {
+                    name,
+                    is_const,
+                    is_global: true,
+                });
+                let depth = u16::try_from(self.slots.depth()).expect("slot count is bounded");
+                self.emit(Op::LoadLocal(depth));
+                self.emit(Op::UnwindTo(depth));
+            }
+            self.emit(Op::StoreLocal { slot, is_const });
+            slot
+        } else {
+            let name = self.push_name(ident.name.clone());
+            let slot = self.slots.declare(ident.name.clone());
+            self.emit(Op::DeclareLocal {
+                name,
+                is_const,
+                is_global: is_const && self.level == 0,
+            });
+            slot
+        };
+
+        // `export var`.
+        #[cfg(not(feature = "no_module"))]
+        if flags.contains(ASTFlags::EXPORTED) {
+            self.caps.insert(Caps::EXPORT);
+            let alias = self.push_name(ident.name.clone());
+            self.emit(Op::ExportLocal { slot, alias });
+        }
+        #[cfg(feature = "no_module")]
+        let _ = slot;
+    }
+
+    /// Take apart the value that has `depth` values on top of it.
+    ///
+    /// See [`Op::Unpack`].
+    #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+    fn unpack(&mut self, pattern: &Pattern, mut depth: usize) {
+        let small = |n: usize| u16::try_from(n).expect("checked against the slots limit");
+
+        let items: StaticVec<&Pattern> = match pattern {
+            Pattern::Skip(..) | Pattern::Variable(..) => return,
+
+            #[cfg(not(feature = "no_index"))]
+            Pattern::Array(items, rest, pos) => {
+                self.caps.insert(Caps::ARRAY);
+                let keep = rest.map_or(false, |rest| rest.keep);
+                let kind = rest.map_or(Unpacking::Array, |rest| Unpacking::ArrayRest {
+                    index: small(rest.index),
+                    keep,
+                });
+                let count = small(items.len() - usize::from(keep));
+                let depth = small(depth);
+                self.emit_at(Op::Unpack { depth, count, kind }, *pos);
+
+                items.iter().collect()
+            }
+
+            #[cfg(not(feature = "no_object"))]
+            Pattern::Map(items, rest, pos) => {
+                self.caps.insert(Caps::MAP);
+                for (name, ..) in items {
+                    self.constant(name.clone().into());
+                }
+                let kind = Unpacking::Map {
+                    keep_rest: rest.is_some(),
+                };
+                let count = small(items.len());
+                let depth = small(depth);
+                self.emit_at(Op::Unpack { depth, count, kind }, *pos);
+
+                items
+                    .iter()
+                    .map(|(.., item)| item)
+                    .chain(rest.as_deref())
+                    .collect()
+            }
+        };
+
+        // The items before each one stay on top of it, already taken apart.
+        for item in items {
+            self.unpack(item, depth);
+            depth += item.leaves().len();
+        }
+    }
+
     /// Lower one statement, leaving its value on the stack — or saying it left
     /// none, which is [`Lowered::Empty`].
     ///
@@ -1026,63 +1148,37 @@ impl Lowering {
                 if self.slots.is_full() {
                     return Lowered::Defeated;
                 }
-                let is_const = flags.contains(ASTFlags::CONSTANT);
                 let (ident, init, index) = &**payload;
                 self.expression(init);
-
-                let slot = if let Some(index) = index {
-                    let slot = self.slots.depth() - index.get();
-                    let slot =
-                        u16::try_from(slot).expect("slot index is within the compiler's range");
-                    if is_const && self.level == 0 {
-                        // Declare the constant again to update the global module,
-                        // then move its value from the new entry into the reused one.
-                        //
-                        // This is a temporary fix. The next breaking version should
-                        // fix this properly.
-                        let name = self.push_name(ident.name.clone());
-                        self.emit(Op::DeclareLocal {
-                            name,
-                            is_const,
-                            is_global: true,
-                        });
-                        let depth =
-                            u16::try_from(self.slots.depth()).expect("slot count is bounded");
-                        self.emit(Op::LoadLocal(depth));
-                        self.emit(Op::UnwindTo(depth));
-                    }
-                    self.emit(Op::StoreLocal { slot, is_const });
-                    slot
-                } else {
-                    let name = self.push_name(ident.name.clone());
-                    let slot = self.slots.declare(ident.name.clone());
-                    if is_const && self.level == 0 {
-                        self.emit(Op::DeclareLocal {
-                            name,
-                            is_const,
-                            is_global: true,
-                        });
-                    } else {
-                        self.emit(Op::DeclareLocal {
-                            name,
-                            is_const,
-                            is_global: false,
-                        });
-                    }
-                    slot
-                };
-
-                // `export var`.
-                #[cfg(not(feature = "no_module"))]
-                if flags.contains(ASTFlags::EXPORTED) {
-                    self.caps.insert(Caps::EXPORT);
-                    let alias = self.push_name(ident.name.clone());
-                    self.emit(Op::ExportLocal { slot, alias });
-                }
-                #[cfg(feature = "no_module")]
-                let _ = slot;
+                self.define_var(ident, *index, *flags);
 
                 // A declaration evaluates to unit.
+                Lowered::Empty
+            }
+
+            #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+            Stmt::Destructure(payload, flags, ..) => {
+                let (pattern, init) = &**payload;
+                let leaves = pattern.leaves();
+
+                // Checked up front, so every count and slot below fits its operand.
+                if self.slots.depth() + leaves.len() >= u16::MAX as usize || !fits(pattern) {
+                    return Lowered::Defeated;
+                }
+
+                self.expression(init);
+                self.unpack(pattern, 0);
+
+                // The items are now on the operand stack, the first one on top.
+                for leaf in leaves {
+                    match leaf {
+                        Pattern::Variable(ident, index) => self.define_var(ident, *index, *flags),
+                        _ => {
+                            self.emit(Op::Pop);
+                        }
+                    }
+                }
+
                 Lowered::Empty
             }
 

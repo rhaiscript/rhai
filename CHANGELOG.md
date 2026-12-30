@@ -20,6 +20,11 @@ Bug fixes
 * Raising a decimal number to a negative power (e.g. `x ** -2`) once again returns the result instead of an `Exponential overflow` error. This was a regression in 1.17.0. The limit of 1 million on the exponent is removed, and `rust_decimal` 1.34.0 or later is now required (thanks [`@harmless-bot`](https://github.com/harmless-bot) [`#1306`](https://github.com/rhaiscript/rhai/pull/1306)).
 * `export let x` and `export const x` now export the new value of `x` when a variable of the same name is already defined earlier in the script, instead of the value of the last variable.
 
+New features
+------------
+
+* `let` and `const` can now take apart an array or an object map into several variables at once, e.g. `let [first, _, ...rest] = array;` or `const #{ name, age: years } = person;`. Patterns can be nested ([`#684`](https://github.com/rhaiscript/rhai/issues/684)).
+
 Enhancements
 ------------
 

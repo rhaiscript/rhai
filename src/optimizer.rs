@@ -242,6 +242,15 @@ fn optimize_stmt_block(
                         };
                     state.push_var(x.0.name.clone(), value);
                 }
+                #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+                Stmt::Destructure(x, ..) => {
+                    optimize_expr(&mut x.1, state, false);
+
+                    // The variables shadow any same-named constants
+                    x.0.variables()
+                        .iter()
+                        .for_each(|(var, ..)| state.push_var(var.name.clone(), None));
+                }
                 // Optimize the statement, preserve result if necessary only for the last one
                 _ => optimize_stmt(stmt, state, preserve_result && (index >= len - 1)),
             }
@@ -824,6 +833,9 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
         Stmt::Var(x, options, ..) if !options.contains(ASTFlags::CONSTANT) => {
             optimize_expr(&mut x.1, state, false);
         }
+        // let pattern = expr;
+        #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+        Stmt::Destructure(x, ..) => optimize_expr(&mut x.1, state, false),
         // import expr as var;
         #[cfg(not(feature = "no_module"))]
         Stmt::Import(x, ..) => optimize_expr(&mut x.0, state, false),

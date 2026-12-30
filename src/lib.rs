@@ -389,6 +389,15 @@ pub use ast::{
 pub use ast::CustomExpr;
 
 #[cfg(feature = "internals")]
+#[cfg(not(feature = "no_index"))]
+#[cfg(not(feature = "no_ast"))]
+pub use ast::ArrayRest;
+#[cfg(feature = "internals")]
+#[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+#[cfg(not(feature = "no_ast"))]
+pub use ast::Pattern;
+
+#[cfg(feature = "internals")]
 #[cfg(not(feature = "no_function"))]
 pub use eval::GlobalRef;
 #[cfg(feature = "internals")]

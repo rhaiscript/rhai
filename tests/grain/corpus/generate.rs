@@ -248,6 +248,8 @@ impl Generator {
         let nesting_kinds = if self.nesting < MAX_NESTING { 5 } else { 0 };
         let loop_kinds = if self.loops > 0 { 2 } else { 0 };
         match self.rng.below(5 + nesting_kinds + loop_kinds) {
+            #[cfg(not(any(feature = "no_index", feature = "no_object")))]
+            0..=2 if self.rng.chance(6) => self.destructure(),
             0..=2 => {
                 let value = self.expression();
                 let name = self.name("v");
@@ -278,6 +280,66 @@ impl Generator {
             10 => "break;".to_string(),
             _ => "continue;".to_string(),
         }
+    }
+
+    /// `let` with a pattern, and a value that mostly matches it.
+    #[cfg(not(any(feature = "no_index", feature = "no_object")))]
+    fn destructure(&mut self) -> String {
+        let mut names = Vec::new();
+        let (pattern, value) = self.pattern(&mut names, 0);
+        self.vars.append(&mut names);
+        format!("let {pattern} = {value};")
+    }
+
+    /// An array or object map pattern, and a value to go with it.
+    #[cfg(not(any(feature = "no_index", feature = "no_object")))]
+    fn pattern(&mut self, names: &mut Vec<String>, depth: usize) -> (String, String) {
+        let is_map = self.rng.chance(2);
+        let mut patterns = Vec::new();
+        let mut values = Vec::new();
+
+        for i in 0..self.rng.below(4) {
+            let (pattern, value) = match self.rng.below(6) {
+                0 if depth < 2 => self.pattern(names, depth + 1),
+                1 => ("_".to_string(), self.expression()),
+                _ => (self.pattern_var(names), self.expression()),
+            };
+            let key = if is_map { format!("k{i}: ") } else { String::new() };
+            patterns.push(format!("{key}{pattern}"));
+            values.push(format!("{key}{value}"));
+        }
+
+        // The rest can be anywhere in an array, but only at the end of a map
+        if self.rng.chance(3) {
+            let at = if is_map { values.len() } else { self.rng.below(values.len() + 1) };
+            let name = if is_map || self.rng.chance(2) { self.pattern_var(names) } else { String::new() };
+            patterns.insert(at, format!("...{name}"));
+
+            for i in 0..self.rng.below(3) {
+                let key = if is_map { format!("r{i}: ") } else { String::new() };
+                values.insert(at, format!("{key}{}", self.expression()));
+            }
+        }
+
+        // Now and then, a value that does not match
+        if self.rng.chance(12) {
+            values.pop();
+        }
+
+        let (patterns, values) = (patterns.join(", "), values.join(", "));
+
+        if is_map {
+            (format!("#{{{patterns}}}"), format!("#{{{values}}}"))
+        } else {
+            (format!("[{patterns}]"), format!("[{values}]"))
+        }
+    }
+
+    #[cfg(not(any(feature = "no_index", feature = "no_object")))]
+    fn pattern_var(&mut self, names: &mut Vec<String>) -> String {
+        let name = self.name("v");
+        names.push(name.clone());
+        name
     }
 
     fn nested(&mut self, build: fn(&mut Self) -> String) -> String {

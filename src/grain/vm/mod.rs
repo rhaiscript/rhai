@@ -1075,6 +1075,18 @@ impl<'e> Vm<'e> {
             .ok_or_else(|| malformed("operand stack underflow".to_string()))
     }
 
+    /// Take the value that has `depth` values on top of it, leaving `()` there.
+    ///
+    /// Returns where it is too.
+    #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+    fn take_under(&mut self, depth: usize) -> RhaiResultOf<(usize, Dynamic)> {
+        let at = (self.stack.len().checked_sub(depth + 1))
+            .ok_or_else(|| malformed("operand stack underflow".to_string()))?;
+
+        // Flattened, so a shared cell is copied out rather than taken apart.
+        Ok((at, mem::take(&mut self.stack[at]).flatten()))
+    }
+
     fn inspect(&mut self) -> RhaiResultOf<&Dynamic> {
         self.stack
             .last()
@@ -4696,6 +4708,57 @@ impl<'e> Vm<'e> {
                     }
                     drop(parts);
                     self.stack.push(Dynamic::from_map(map));
+                }
+
+                #[cfg(not(feature = "no_index"))]
+                code::tag::UNPACK_ARRAY
+                | code::tag::UNPACK_ARRAY_SKIP
+                | code::tag::UNPACK_ARRAY_REST => {
+                    let depth = small(1)? as usize;
+                    let count = small(3)? as usize;
+                    let rest = if tag == code::tag::UNPACK_ARRAY {
+                        None
+                    } else {
+                        Some((small(5)? as usize, tag == code::tag::UNPACK_ARRAY_REST))
+                    };
+
+                    let (at, value) = self.take_under(depth)?;
+                    let items = self.engine.unpack_array(value, count, rest, pos())?;
+                    self.stack.splice(at..=at, items.into_iter().rev());
+                }
+
+                #[cfg(not(feature = "no_object"))]
+                code::tag::UNPACK_MAP | code::tag::UNPACK_MAP_REST => {
+                    let depth = small(1)? as usize;
+                    let count = small(3)? as usize;
+                    let keep_rest = tag == code::tag::UNPACK_MAP_REST;
+
+                    let first =
+                        self.stack.len().checked_sub(count).ok_or_else(|| {
+                            malformed("pattern with too few operands".to_string())
+                        })?;
+                    let names = self
+                        .stack
+                        .drain(first..)
+                        .map(|name| {
+                            name.into_immutable_string().map_err(|actual| {
+                                malformed(format!("map key is a {actual}, not a string"))
+                            })
+                        })
+                        .collect::<RhaiResultOf<StaticVec<_>>>()?;
+
+                    let (at, value) = self.take_under(depth)?;
+                    let items = self.engine.unpack_map(
+                        &mut self.global,
+                        &mut self.caches,
+                        scope,
+                        None,
+                        value,
+                        names.iter(),
+                        keep_rest,
+                        pos(),
+                    )?;
+                    self.stack.splice(at..=at, items.into_iter().rev());
                 }
 
                 code::tag::CHECK_ARRAY_SIZE | code::tag::CHECK_MAP_SIZE => {

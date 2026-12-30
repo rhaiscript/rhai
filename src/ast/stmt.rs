@@ -478,6 +478,16 @@ pub enum Stmt {
     /// * [`EXPORTED`][ASTFlags::EXPORTED] = `export`  
     /// * [`CONSTANT`][ASTFlags::CONSTANT] = `const`
     Var(Box<(Ident, Expr, Option<NonZeroUsize>)>, ASTFlags, Position),
+    /// \[`export`\] `let`|`const` [pattern][super::Pattern] `=` expr
+    ///
+    /// Not available under both `no_index` and `no_object`.
+    ///
+    /// ### Flags
+    ///
+    /// * [`EXPORTED`][ASTFlags::EXPORTED] = `export`
+    /// * [`CONSTANT`][ASTFlags::CONSTANT] = `const`
+    #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+    Destructure(Box<(super::Pattern, Expr)>, ASTFlags, Position),
     /// expr op`=` expr
     Assignment(Box<(OpAssignment, BinaryExpr)>),
     /// func `(` expr `,` ... `)`
@@ -551,6 +561,9 @@ impl Stmt {
             | Self::BreakLoop(_, options, _)
             | Self::Return(_, options, _) => *options,
 
+            #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+            Self::Destructure(_, options, _) => *options,
+
             Self::Noop(..)
             | Self::If(..)
             | Self::Switch(..)
@@ -585,6 +598,9 @@ impl Stmt {
             | Self::Var(.., pos)
             | Self::TryCatch(.., pos) => *pos,
 
+            #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+            Self::Destructure(.., pos) => *pos,
+
             Self::Assignment(x) => x.0.pos,
 
             Self::Block(x) => x.position(),
@@ -614,6 +630,9 @@ impl Stmt {
             | Self::Return(.., pos)
             | Self::Var(.., pos)
             | Self::TryCatch(.., pos) => *pos = new_pos,
+
+            #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+            Self::Destructure(.., pos) => *pos = new_pos,
 
             Self::Assignment(x) => x.0.pos = new_pos,
 
@@ -652,6 +671,9 @@ impl Stmt {
 
             Self::Var(..) | Self::Assignment(..) | Self::BreakLoop(..) | Self::Return(..) => false,
 
+            #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+            Self::Destructure(..) => false,
+
             #[cfg(not(feature = "no_module"))]
             Self::Import(..) | Self::Export(..) => false,
 
@@ -685,6 +707,9 @@ impl Stmt {
             | Self::Do(..)
             | Self::BreakLoop(..)
             | Self::Return(..) => false,
+
+            #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+            Self::Destructure(..) => false,
 
             #[cfg(not(feature = "no_module"))]
             Self::Import(..) | Self::Export(..) => false,
@@ -742,6 +767,8 @@ impl Stmt {
             Self::For(x, ..) => x.2.expr.is_pure() && x.2.body.iter().all(Self::is_pure),
 
             Self::Var(..) | Self::Assignment(..) | Self::FnCall(..) => false,
+            #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+            Self::Destructure(..) => false,
             Self::Block(block, ..) => block.iter().all(Self::is_pure),
             Self::BreakLoop(..) | Self::Return(..) => false,
             Self::TryCatch(x, ..) => {
@@ -771,6 +798,9 @@ impl Stmt {
     pub fn is_block_dependent(&self) -> bool {
         match self {
             Self::Var(..) => true,
+
+            #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+            Self::Destructure(..) => true,
 
             #[cfg(not(feature = "no_module"))]
             Self::Import(..) | Self::Export(..) => true,
@@ -849,6 +879,12 @@ impl Stmt {
 
         match self {
             Self::Var(x, ..) => {
+                if !x.1.walk(path, on_node) {
+                    return false;
+                }
+            }
+            #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+            Self::Destructure(x, ..) => {
                 if !x.1.walk(path, on_node) {
                     return false;
                 }

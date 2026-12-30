@@ -13,6 +13,7 @@ mod indexing;
 mod stmt;
 mod switch;
 mod target;
+mod unpack;
 
 pub use cache::Caches;
 #[allow(unused_imports)]

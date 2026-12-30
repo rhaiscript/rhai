@@ -28,6 +28,7 @@ Format: JavaScript habit → Rhai reality.
 - `import x from` → `import "name" as x; x::f()`
 - `'a'` is a string → `'a'` is a `char`; strings use `"..."` or `` `...${x}...` ``
 - `s.length`, UTF-16 indexing → `s.len()` counts chars; `s[i]` is a `char` (different from Rust where strings are UTF-8 encoded bytes)
+- `const [a, b = 1] = arr`, `const {x, y: b} = obj` → `const [a, b] = arr` / `const #{x, y: b} = obj`: no default values, and only in `let`/`const` (see [Destructuring](#destructuring))
 - `x = a ? b : c` → `x = if a { b } else { c }`
 
 Do not guess JS method names; see [Common built-ins](#common-built-ins).
@@ -53,6 +54,21 @@ opts?.a?.b;                     // ?. short-circuits on ()
 - Blocks, `if`, `switch`, `while`, `loop`, `for` are expressions; `break value` yields from a loop.
 - Some mixed-type comparisons and arithmetic are supported; unsupported operations can fail. Convert explicitly with `to_int()`/`to_float()` when needed.
 - `&&`/`||` short-circuit; single `&`/`|` on booleans evaluate both sides.
+
+## Destructuring
+
+```rhai
+let [a, _, c] = [1, 2, 3];              // `_` skips one item
+let [first, ...rest] = [1, 2, 3];       // rest == [2, 3]
+let [head, ..., tail] = [1, 2, 3, 4];   // bare `...` skips any number
+let #{name, age: years} = #{name: "Ann", age: 42, id: 7};   // extra properties are ignored
+let #{id, ...others} = #{id: 7, x: 1};  // others == #{x: 1}
+const [n, #{tags: [t, ...]}] = [1, #{tags: ["x", "y"]}];    // nested
+```
+
+- Without `...`, the array must have exactly as many items as the pattern, or it is an error.
+- A missing map property gives `()`, like reading it.
+- Not for assignment, `for` or function parameters: `[a, b] = [b, a]` is an error, `let [a, b] = [b, a];` works.
 
 ## IMPORTANT: value semantics
 

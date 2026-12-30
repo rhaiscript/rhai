@@ -1,12 +1,18 @@
 //! Module defining functions for evaluating a statement.
 
 use super::{Caches, EvalContext, GlobalRuntimeState, Target};
+#[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+use crate::ast::Pattern;
 use crate::ast::{
     ASTFlags, BinaryExpr, Expr, FlowControl, OpAssignment, Stmt, SwitchCasesCollection,
 };
 use crate::func::{calc_switch_value_hash, get_builtin_op_assignment_fn};
 use crate::types::dynamic::{AccessMode, Union};
-use crate::{Dynamic, Engine, RhaiResult, RhaiResultOf, Scope, VarDefInfo, ERR, INT};
+use crate::types::Ident;
+#[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+use crate::StaticVec;
+use crate::{Dynamic, Engine, Position, RhaiResult, RhaiResultOf, Scope, VarDefInfo, ERR, INT};
+use std::num::NonZeroUsize;
 #[cfg(feature = "no_std")]
 use std::prelude::v1::*;
 
@@ -18,6 +24,153 @@ impl Engine {
             Union::Str(s, ..) => self.get_interned_string(s).into(),
             _ => value,
         }
+    }
+
+    /// Check whether a new variable can be defined.
+    #[inline(always)]
+    fn check_new_var(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        scope: &mut Scope,
+        this_ptr: Option<&mut Dynamic>,
+        var_name: &Ident,
+        access: AccessMode,
+        pos: Position,
+    ) -> RhaiResultOf<()> {
+        let var_name = var_name.as_str();
+
+        if !self.allow_shadowing() && scope.contains(var_name) {
+            return Err(ERR::ErrorVariableExists(var_name.to_string(), pos).into());
+        }
+
+        // Check variable definition filter
+        if let Some(ref filter) = self.def_var_filter {
+            let will_shadow = scope.contains(var_name);
+            let is_const = access == AccessMode::ReadOnly;
+            let info = VarDefInfo::new(var_name, is_const, global.scope_level, will_shadow);
+            let orig_scope_len = scope.len();
+            let context = EvalContext::new(self, global, caches, scope, this_ptr);
+            let filter_result = filter(true, info, context);
+
+            if orig_scope_len != scope.len() {
+                // The scope is changed, always search from now on
+                global.always_search_scope = true;
+            }
+
+            if !filter_result? {
+                return Err(ERR::ErrorForbiddenVariable(var_name.to_string(), pos).into());
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Define a variable, replacing the existing entry at `index` (if any).
+    #[inline(always)]
+    fn define_var(
+        &self,
+        global: &mut GlobalRuntimeState,
+        scope: &mut Scope,
+        var_name: &Ident,
+        index: Option<NonZeroUsize>,
+        access: AccessMode,
+        export: bool,
+        value: Dynamic,
+        rewind_scope: bool,
+    ) {
+        let mut value = self.intern_string(value);
+
+        let _alias = if !rewind_scope {
+            // Put global constants into global module
+            #[cfg(not(feature = "no_function"))]
+            #[cfg(not(feature = "no_module"))]
+            if global.scope_level == 0
+                && access == AccessMode::ReadOnly
+                && global.lib.iter().any(|m| !m.is_empty())
+            {
+                crate::func::locked_write(global.constants.get_or_insert_with(|| {
+                    crate::Shared::new(crate::Locked::new(std::collections::BTreeMap::new()))
+                }))
+                .unwrap()
+                .insert(var_name.name.clone(), value.clone());
+            }
+
+            export.then_some(var_name)
+        } else if !export {
+            None
+        } else {
+            unreachable!("exported variable not on global level");
+        };
+
+        match index {
+            Some(index) => {
+                value.set_access_mode(access);
+                *scope.get_mut_by_index(scope.len() - index.get()) = value;
+            }
+            _ => {
+                scope.push_entry(var_name.name.clone(), access, value);
+            }
+        }
+
+        #[cfg(not(feature = "no_module"))]
+        if let Some(alias) = _alias {
+            let index = scope.len() - index.map_or(1, NonZeroUsize::get);
+            scope.add_alias_by_index(index, alias.as_str().into());
+        }
+        let _ = global;
+    }
+
+    /// Take a value apart according to a pattern, adding the value of each variable to `values`.
+    #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+    fn unpack_pattern(
+        &self,
+        global: &mut GlobalRuntimeState,
+        caches: &mut Caches,
+        scope: &mut Scope,
+        mut this_ptr: Option<&mut Dynamic>,
+        pattern: &Pattern,
+        value: Dynamic,
+        values: &mut StaticVec<Dynamic>,
+    ) -> RhaiResultOf<()> {
+        let value = value.flatten();
+
+        match pattern {
+            Pattern::Skip(..) => (),
+            Pattern::Variable(..) => values.push(value),
+            #[cfg(not(feature = "no_index"))]
+            Pattern::Array(patterns, rest, pos) => {
+                let rest = rest.map(|r| (r.index, r.keep));
+                let count = patterns.len() - usize::from(matches!(rest, Some((.., true))));
+                let items = self.unpack_array(value, count, rest, *pos)?;
+
+                for (pattern, item) in patterns.iter().zip(items) {
+                    let this_ptr = this_ptr.as_deref_mut();
+                    self.unpack_pattern(global, caches, scope, this_ptr, pattern, item, values)?;
+                }
+            }
+            #[cfg(not(feature = "no_object"))]
+            Pattern::Map(patterns, rest, pos) => {
+                let items = self.unpack_map(
+                    global,
+                    caches,
+                    scope,
+                    this_ptr.as_deref_mut(),
+                    value,
+                    patterns.iter().map(|(name, ..)| name),
+                    rest.is_some(),
+                    *pos,
+                )?;
+                let patterns = patterns.iter().map(|(.., p)| p).chain(rest.as_deref());
+
+                for (pattern, item) in patterns.zip(items) {
+                    let this_ptr = this_ptr.as_deref_mut();
+                    self.unpack_pattern(global, caches, scope, this_ptr, pattern, item, values)?;
+                }
+            }
+        }
+
+        Ok(())
     }
 
     /// Evaluate a statements block.
@@ -323,10 +476,6 @@ impl Engine {
 
             // Variable definition
             Stmt::Var(x, options, pos) => {
-                if !self.allow_shadowing() && scope.contains(x.0.as_str()) {
-                    return Err(ERR::ErrorVariableExists(x.0.as_str().to_string(), *pos).into());
-                }
-
                 // Let/const statement
                 let (var_name, expr, index) = &**x;
 
@@ -337,34 +486,15 @@ impl Engine {
                 };
                 let export = options.contains(ASTFlags::EXPORTED);
 
-                // Check variable definition filter
-                if let Some(ref filter) = self.def_var_filter {
-                    let will_shadow = scope.contains(var_name.as_str());
-                    let is_const = access == AccessMode::ReadOnly;
-                    let info = VarDefInfo::new(
-                        var_name.as_str(),
-                        is_const,
-                        global.scope_level,
-                        will_shadow,
-                    );
-                    let orig_scope_len = scope.len();
-                    let context =
-                        EvalContext::new(self, global, caches, scope, this_ptr.as_deref_mut());
-                    let filter_result = filter(true, info, context);
-
-                    if orig_scope_len != scope.len() {
-                        // The scope is changed, always search from now on
-                        global.always_search_scope = true;
-                    }
-
-                    if !filter_result? {
-                        return Err(ERR::ErrorForbiddenVariable(
-                            var_name.as_str().to_string(),
-                            *pos,
-                        )
-                        .into());
-                    }
-                }
+                self.check_new_var(
+                    global,
+                    caches,
+                    scope,
+                    this_ptr.as_deref_mut(),
+                    var_name,
+                    access,
+                    *pos,
+                )?;
 
                 // Guard against too many variables
                 #[cfg(not(feature = "unchecked"))]
@@ -376,46 +506,73 @@ impl Engine {
                 let value = self
                     .eval_expr(global, caches, scope, this_ptr, expr)?
                     .flatten();
-                let mut value = self.intern_string(value);
 
-                let _alias = if !rewind_scope {
-                    // Put global constants into global module
-                    #[cfg(not(feature = "no_function"))]
-                    #[cfg(not(feature = "no_module"))]
-                    if global.scope_level == 0
-                        && access == AccessMode::ReadOnly
-                        && global.lib.iter().any(|m| !m.is_empty())
-                    {
-                        crate::func::locked_write(global.constants.get_or_insert_with(|| {
-                            crate::Shared::new(
-                                crate::Locked::new(std::collections::BTreeMap::new()),
-                            )
-                        }))
-                        .unwrap()
-                        .insert(var_name.name.clone(), value.clone());
-                    }
+                self.define_var(
+                    global,
+                    scope,
+                    var_name,
+                    *index,
+                    access,
+                    export,
+                    value,
+                    rewind_scope,
+                );
 
-                    export.then_some(var_name)
-                } else if !export {
-                    None
+                Ok(Dynamic::UNIT)
+            }
+
+            // Definition of all the variables in a pattern
+            #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+            Stmt::Destructure(x, options, pos) => {
+                let (pattern, expr) = &**x;
+                let variables = pattern.variables();
+
+                let access = if options.contains(ASTFlags::CONSTANT) {
+                    AccessMode::ReadOnly
                 } else {
-                    unreachable!("exported variable not on global level");
+                    AccessMode::ReadWrite
                 };
+                let export = options.contains(ASTFlags::EXPORTED);
 
-                match index {
-                    Some(index) => {
-                        value.set_access_mode(access);
-                        *scope.get_mut_by_index(scope.len() - index.get()) = value;
-                    }
-                    _ => {
-                        scope.push_entry(var_name.name.clone(), access, value);
+                for (var_name, ..) in &variables {
+                    self.check_new_var(
+                        global,
+                        caches,
+                        scope,
+                        this_ptr.as_deref_mut(),
+                        var_name,
+                        access,
+                        *pos,
+                    )?;
+                }
+
+                // Guard against too many variables
+                #[cfg(not(feature = "unchecked"))]
+                {
+                    let num_new = variables.iter().filter(|(.., i)| i.is_none()).count();
+
+                    if scope.len() + num_new > self.max_variables() {
+                        return Err(ERR::ErrorTooManyVariables(*pos).into());
                     }
                 }
 
-                #[cfg(not(feature = "no_module"))]
-                if let Some(alias) = _alias {
-                    let offset = index.map_or(1, |index| index.get());
-                    scope.add_alias_by_index(scope.len() - offset, alias.as_str().into());
+                // Evaluate the value and take it apart before defining any variable
+                let value = self.eval_expr(global, caches, scope, this_ptr.as_deref_mut(), expr)?;
+
+                let mut values = StaticVec::new_const();
+                self.unpack_pattern(global, caches, scope, this_ptr, pattern, value, &mut values)?;
+
+                for ((var_name, index), value) in variables.into_iter().zip(values) {
+                    self.define_var(
+                        global,
+                        scope,
+                        var_name,
+                        index,
+                        access,
+                        export,
+                        value,
+                        rewind_scope,
+                    );
                 }
 
                 Ok(Dynamic::UNIT)

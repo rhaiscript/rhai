@@ -1,6 +1,6 @@
 use crate::grain::bytecode::code::{self, tag};
 use crate::grain::bytecode::{
-    Chain, Chunk, CustomSyntaxSite, Op, Receiver, Root, Step, Strings, Switch, Tail,
+    Chain, Chunk, CustomSyntaxSite, Op, Receiver, Root, Step, Strings, Switch, Tail, Unpacking,
 };
 use crate::grain::format::Caps;
 use crate::grain::program::Function;
@@ -667,6 +667,10 @@ fn required_caps(op: &Op, pools: &Pools) -> Caps {
 
         Op::MakeArray(..) => Caps::ARRAY,
         Op::MakeMap(..) => Caps::MAP,
+        Op::Unpack { kind, .. } => match kind {
+            Unpacking::Array | Unpacking::ArrayRest { .. } => Caps::ARRAY,
+            Unpacking::Map { .. } => Caps::MAP,
+        },
         Op::IsShared => Caps::SHARING,
 
         Op::CustomSyntax(..) => Caps::CUSTOM_SYNTAX,
@@ -812,6 +816,22 @@ fn effect(op: &Op, pools: &Pools) -> (usize, usize, usize) {
             (len, len, 1)
         }
 
+        // Swaps one value for its items. The ones on top of it stay, but the
+        // stack must be deep enough to hold them, and any property names go.
+        Op::Unpack { depth, count, kind } => {
+            let count = *count as usize;
+            let (names, rest) = match kind {
+                Unpacking::Array => (0, false),
+                Unpacking::ArrayRest { keep, .. } => (0, *keep),
+                Unpacking::Map { keep_rest } => (count, *keep_rest),
+            };
+            (
+                *depth as usize + 1 + names,
+                1 + names,
+                count + usize::from(rest),
+            )
+        }
+
         // Measures the element it is standing on without taking it: the
         // literal is still being built and every element it has so far is
         // still on the stack.
@@ -864,6 +884,10 @@ fn check_indices(at: usize, code: &[u8], pools: &Pools) -> Result<(), VerifyErro
 
     match code[at] {
         tag::LOAD_CONST => bounded(index(1), "constant", pools.consts),
+        // Not a pool index, but where the rest sits among the items asked for.
+        tag::UNPACK_ARRAY_SKIP | tag::UNPACK_ARRAY_REST => {
+            bounded(index(5), "rest", index(3) as usize + 1)
+        }
         tag::DECLARE_LOCAL | tag::DECLARE_CONST | tag::DECLARE_GLOBAL_CONST => {
             bounded(index(1), "name", pools.names.len())
         }

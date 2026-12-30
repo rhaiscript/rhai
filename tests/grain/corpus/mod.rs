@@ -153,6 +153,31 @@ const fn case(name: &'static str, source: &'static str) -> Case {
 #[rhai::expose_under_internals]
 #[must_use]
 fn applies_to_this_build(name: &str) -> bool {
+    // Destructuring takes the syntax of the literals it takes apart.
+    #[cfg(feature = "no_index")]
+    if name.contains("destructure_array") || name.contains("destructure_mixed") {
+        return false;
+    }
+    #[cfg(feature = "no_object")]
+    if name.contains("destructure_map") || name.contains("destructure_mixed") {
+        return false;
+    }
+    #[cfg(any(feature = "no_closure", feature = "no_function", feature = "no_object"))]
+    if matches!(name, "destructure_array_captured" | "destructure_array_shared") {
+        return false;
+    }
+    #[cfg(any(feature = "no_module", feature = "no_function"))]
+    if name == "destructure_array_global_constant" {
+        return false;
+    }
+    #[cfg(feature = "no_module")]
+    if name == "destructure_array_exported" {
+        return false;
+    }
+    #[cfg(feature = "no_function")]
+    if name == "destructure_array_in_function" {
+        return false;
+    }
     #[cfg(feature = "no_closure")]
     if name.starts_with("closure_") || name.starts_with("is_shared") {
         return false;
@@ -548,6 +573,34 @@ pub const CASES: &[Case] = &[
     // A top-level `const` becomes visible through `global::` only to scripted
     // functions, via the shared global-constants cache.
     case("global_constant_in_scripted_function", "const K = 10; fn read_global() { global::K } read_global()"),
+    // --- destructuring ----------------------------------------------------
+    // Every array and map is taken apart before anything is declared, so a
+    // mismatch has to leave the scope alone however deep it is.
+    case("destructure_array", "let [a, _, c] = [1, 2, 3]; a * 10 + c"),
+    case("destructure_array_const", "const [a, b] = [1, 2]; a * 10 + b"),
+    case("destructure_array_skip_rest", "let [a, ..., z] = [1, 2, 3, 4]; a * 10 + z"),
+    case("destructure_array_keep_rest", "let [a, ...r, z] = [1, 2, 3, 4]; len(r) * 100 + a * 10 + z"),
+    case("destructure_array_nested", "let [[a, b], c, [_, [d]]] = [[1, 2], 3, [4, [5]]]; a * 1000 + b * 100 + c * 10 + d"),
+    case("destructure_array_from_variable", "let p = [1, 2]; let [x, y] = p; x = 10; p[0] * 100 + x + y"),
+    case("destructure_array_reuses_slots", "let a = 1; let b = 2; let [b, a, c] = [a, b, 3]; a * 100 + b * 10 + c"),
+    case("destructure_array_in_block", "let a = 1; { let [a, b] = [2, 3]; a += b; } a"),
+    case("destructure_array_in_loop", "let s = 0; for p in [[1, 2], [3, 4]] { let [x, y] = p; s += x * y; } s"),
+    case("destructure_array_in_function", "fn f(p) { let [x, y] = p; x - y } f([44, 2])"),
+    case("destructure_array_global_constant", "const [K, L] = [40, 2]; fn f() { global::K + global::L } f()"),
+    case("destructure_array_captured", "let [a, b] = [1, 2]; let f = || { a += b; }; f.call(); f.call(); a"),
+    case("destructure_array_shared", "let p = [1, 2]; let f = || p.push(3); f.call(); let [a, ...r] = p; r[0] = 9; p[1] * 10 + a"),
+    case("destructure_map", "let #{x, y: b} = #{x: 1, y: 2, z: 3}; x * 10 + b"),
+    case("destructure_map_missing_property", "let #{x, nope} = #{x: 1}; nope == ()"),
+    case("destructure_map_keep_rest", "let #{x, ...r} = #{x: 1, y: 2, z: 3}; r.len() * 100 + r.y * 10 + r.z"),
+    case("destructure_mixed", "let [id, #{tags: [t, ...], ...m}, z] = [7, #{tags: [5, 6], n: 3}, 9]; [id, t, m.n, z]"),
+    case("destructure_array_exported", "let a = 0; let z = 9; export let [a, [b]] = [1, [2]]; a * 10 + b"),
+    case("error_destructure_array_too_few", "let x = 1; let [a, b] = [1];"),
+    case("error_destructure_array_too_many", "let x = 1; let [a, b] = [1, 2, 3];"),
+    case("error_destructure_array_rest_too_few", "let x = 1; let [a, ..., b] = [1];"),
+    case("error_destructure_array_nested", "let x = 1; let [a, [b]] = [1, [2, 3]];"),
+    case("error_destructure_array_not_an_array", "let x = 1; let [a, b] = x;"),
+    case("error_destructure_map_not_a_map", "let x = 1; let #{a: #{b}} = #{a: 2};"),
+    case("error_destructure_array_caught", "let r = 0; try { let [a, [b]] = [1, 2]; r = a; } catch { r = 42; } r"),
     // --- functions --------------------------------------------------------
     case("fn_call", "fn add(a, b) { a + b } add(2, 3)"),
     case("fn_call_captures_parent_scope", r#"fn foo(x) { x + y * z }  let x = 42; let y = 1; let z = 9; foo!(x)"#),

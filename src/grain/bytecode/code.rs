@@ -25,7 +25,7 @@
 
 use alloc::borrow::Cow;
 
-use crate::grain::bytecode::{Op, Receiver};
+use crate::grain::bytecode::{Op, Receiver, Unpacking};
 #[cfg(feature = "no_std")]
 use std::prelude::v1::*;
 
@@ -191,6 +191,16 @@ pub mod tag {
     pub const EXPORT_NAMED: u8 = 0x4e;
     /// [`Op::Import`](super::Op::Import).
     pub const IMPORT: u8 = 0x4f;
+    /// [`Op::Unpack`](super::Op::Unpack) an array.
+    pub const UNPACK_ARRAY: u8 = 0x50;
+    /// [`Op::Unpack`](super::Op::Unpack) an array and drop the rest.
+    pub const UNPACK_ARRAY_SKIP: u8 = 0x51;
+    /// [`Op::Unpack`](super::Op::Unpack) an array and keep the rest.
+    pub const UNPACK_ARRAY_REST: u8 = 0x52;
+    /// [`Op::Unpack`](super::Op::Unpack) an object map and drop the rest.
+    pub const UNPACK_MAP: u8 = 0x53;
+    /// [`Op::Unpack`](super::Op::Unpack) an object map and keep the rest.
+    pub const UNPACK_MAP_REST: u8 = 0x54;
 }
 
 /// How wide each tag's instruction is, with 0 for the tags that are not one.
@@ -271,6 +281,11 @@ static WIDTHS: [u8; 256] = {
     widths[tag::EXPORT_LOCAL as usize] = 5;
     widths[tag::EXPORT_NAMED as usize] = 5;
     widths[tag::IMPORT as usize] = 3;
+    widths[tag::UNPACK_ARRAY as usize] = 5;
+    widths[tag::UNPACK_ARRAY_SKIP as usize] = 7;
+    widths[tag::UNPACK_ARRAY_REST as usize] = 7;
+    widths[tag::UNPACK_MAP as usize] = 5;
+    widths[tag::UNPACK_MAP_REST as usize] = 5;
 
     #[cfg(not(feature = "no_ast"))]
     {
@@ -588,6 +603,26 @@ pub fn assemble(ops: &[Op]) -> Result<(Vec<u8>, Vec<u32>), AssembleError> {
                 code.extend_from_slice(&len.to_le_bytes());
             }
 
+            Op::Unpack { depth, count, kind } => {
+                let (tag, index) = match kind {
+                    Unpacking::Array => (tag::UNPACK_ARRAY, None),
+                    Unpacking::ArrayRest { index, keep: false } => {
+                        (tag::UNPACK_ARRAY_SKIP, Some(index))
+                    }
+                    Unpacking::ArrayRest { index, keep: true } => {
+                        (tag::UNPACK_ARRAY_REST, Some(index))
+                    }
+                    Unpacking::Map { keep_rest: false } => (tag::UNPACK_MAP, None),
+                    Unpacking::Map { keep_rest: true } => (tag::UNPACK_MAP_REST, None),
+                };
+                code.push(tag);
+                code.extend_from_slice(&depth.to_le_bytes());
+                code.extend_from_slice(&count.to_le_bytes());
+                if let Some(index) = index {
+                    code.extend_from_slice(&index.to_le_bytes());
+                }
+            }
+
             Op::CheckSize { index, is_map: map } => {
                 code.push(if *map {
                     tag::CHECK_MAP_SIZE
@@ -832,6 +867,11 @@ fn encoded_width(op: &Op) -> usize {
         | Op::MakeMap(..)
         | Op::CheckSize { .. } => 3,
 
+        Op::Unpack { kind, .. } => match kind {
+            Unpacking::Array | Unpacking::Map { .. } => 5,
+            Unpacking::ArrayRest { .. } => 7,
+        },
+
         Op::AssignNamed { op, .. } => match op {
             None => 3,
             Some(_) => 5,
@@ -1006,6 +1046,23 @@ pub fn decode(code: &[u8], at: usize) -> Option<Op> {
         tag::SWITCH => Op::Switch(u32::from(small(1)?)),
         tag::MAKE_ARRAY => Op::MakeArray(small(1)?),
         tag::MAKE_MAP => Op::MakeMap(small(1)?),
+        tag::UNPACK_ARRAY
+        | tag::UNPACK_ARRAY_SKIP
+        | tag::UNPACK_ARRAY_REST
+        | tag::UNPACK_MAP
+        | tag::UNPACK_MAP_REST => Op::Unpack {
+            depth: small(1)?,
+            count: small(3)?,
+            kind: match code[at] {
+                tag::UNPACK_ARRAY => Unpacking::Array,
+                tag::UNPACK_MAP => Unpacking::Map { keep_rest: false },
+                tag::UNPACK_MAP_REST => Unpacking::Map { keep_rest: true },
+                tag => Unpacking::ArrayRest {
+                    index: small(5)?,
+                    keep: tag == tag::UNPACK_ARRAY_REST,
+                },
+            },
+        },
         tag::CHECK_ARRAY_SIZE => Op::CheckSize {
             index: small(1)?,
             is_map: false,
@@ -1171,6 +1228,37 @@ mod tests {
                 name: 8,
                 is_const: false,
                 is_global: false,
+            },
+            Op::Unpack {
+                depth: 1,
+                count: 2,
+                kind: Unpacking::Array,
+            },
+            Op::Unpack {
+                depth: 1,
+                count: 2,
+                kind: Unpacking::ArrayRest {
+                    index: 1,
+                    keep: false,
+                },
+            },
+            Op::Unpack {
+                depth: 1,
+                count: 2,
+                kind: Unpacking::ArrayRest {
+                    index: 1,
+                    keep: true,
+                },
+            },
+            Op::Unpack {
+                depth: 1,
+                count: 2,
+                kind: Unpacking::Map { keep_rest: false },
+            },
+            Op::Unpack {
+                depth: 1,
+                count: 2,
+                kind: Unpacking::Map { keep_rest: true },
             },
             Op::DeclareLocal {
                 name: 9,
