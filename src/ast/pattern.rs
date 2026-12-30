@@ -30,6 +30,8 @@ pub struct MapProperty {
     /// Name of the property.
     pub name: ImmutableString,
     /// Is it followed by a `?`, so that a missing property gives `()`?
+    ///
+    /// If so, and the property is missing or `()`, all the variables within a nested pattern are `()`.
     pub optional: bool,
     /// What the value of the property goes to.
     pub pattern: Pattern,
@@ -70,6 +72,11 @@ impl Pattern {
             #[cfg(not(feature = "no_object"))]
             Self::Map(.., pos) => *pos,
         }
+    }
+    /// Is this a nested pattern, instead of a variable or `_`?
+    #[must_use]
+    pub const fn is_nested(&self) -> bool {
+        !matches!(self, Self::Skip(..) | Self::Variable(..))
     }
     /// Get all the variables and `_`'s within this pattern, in source order.
     #[must_use]

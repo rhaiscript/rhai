@@ -4754,6 +4754,22 @@ impl<'e> Vm<'e> {
                     self.stack.splice(at..=at, items.into_iter().rev());
                 }
 
+                code::tag::UNPACK_UNIT => {
+                    let depth = small(1)? as usize;
+                    let count = small(3)? as usize;
+                    let target = wide(5)? as usize;
+
+                    let at = (self.stack.len().checked_sub(depth + 1))
+                        .ok_or_else(|| malformed("operand stack underflow".to_string()))?;
+
+                    if self.stack[at].is_unit() {
+                        let units = core::iter::repeat(Dynamic::UNIT).take(count);
+                        self.stack.splice(at..=at, units);
+                        transfer!(target);
+                        continue;
+                    }
+                }
+
                 code::tag::CHECK_ARRAY_SIZE | code::tag::CHECK_MAP_SIZE => {
                     #[cfg(not(feature = "unchecked"))]
                     #[cfg(not(all(feature = "no_index", feature = "no_object")))]

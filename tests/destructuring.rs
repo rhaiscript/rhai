@@ -208,8 +208,69 @@ fn test_destructuring_map() {
     assert!(matches!(err("let #{...r, x} = m;"), ParseErrorType::MissingToken(t, ..) if t == "}"));
     assert!(matches!(err("let #{..., x} = m;"), ParseErrorType::MissingToken(t, ..) if t == "}"));
     assert!(matches!(err("let #{x = m;"), ParseErrorType::MissingToken(..)));
-    assert!(matches!(err("let #{x?: #{y}} = m;"), ParseErrorType::BadInput(..)));
+    assert_eq!(err("let #{x?: #{y: a}, z: a} = m;"), ParseErrorType::DuplicatedVariable("a".into()));
+    assert_eq!(err("let #{x?: 1} = m;"), ParseErrorType::VariableExpected);
     assert_eq!(err("let #{x: y?} = m;"), ParseErrorType::MissingToken(",".into(), "to separate the items of this pattern".into()));
+}
+
+#[cfg(not(feature = "no_object"))]
+#[test]
+fn test_destructuring_map_optional_nested() {
+    let mut engine = Engine::new();
+
+    let units = |script: &str, vars: &str| {
+        let test = vars.split(' ').map(|v| format!("{v} == ()")).collect::<Vec<_>>().join(" && ");
+        assert!(engine.eval::<bool>(&format!("{script} {test}")).unwrap(), "{script}");
+    };
+
+    // The property is there
+    assert_eq!(engine.eval::<INT>("let #{p?: #{q, r}} = #{p: #{q: 1, r: 2}}; q * 10 + r").unwrap(), 12);
+    assert_eq!(engine.eval::<INT>("let #{p?: #{q?: #{r}}, x} = #{p: #{q: #{r: 1}}, x: 2}; r * 10 + x").unwrap(), 12);
+
+    // It is missing: all the variables are `()`, whatever they are for
+    units("let #{p?: #{q, r}} = #{};", "q r");
+    units("let #{p?: #{q, r?, ...s}} = #{};", "q r s");
+    units("let #{p?: #{q: #{r: #{s}}, t: _}} = #{};", "s");
+    units("let #{x, p?: #{q, r}, y, ...z} = #{x: (), y: ()};", "x q r y");
+    assert_eq!(engine.eval::<INT>("let #{x, p?: #{q, r}, y} = #{x: 1, y: 2}; if q == () && r == () { x * 10 + y } else { 0 }").unwrap(), 12);
+    assert_eq!(engine.eval::<INT>("let #{x, p?: #{}, o?: #{...}, y} = #{x: 1, y: 2}; x * 10 + y").unwrap(), 12);
+    #[cfg(not(feature = "no_index"))]
+    {
+        units("let #{p?: [a, _, [b], ...c]} = #{};", "a b c");
+        units("let #{p?: [a, #{q: [b, ...c]}]} = #{};", "a b c");
+        assert_eq!(engine.eval::<INT>("let [x, #{p?: [a, b]}, y] = [1, #{}, 2]; if a == () && b == () { x * 10 + y } else { 0 }").unwrap(), 12);
+    }
+
+    // The same if it is `()`, like `?.`
+    units("let #{p?: #{q, r}} = #{p: ()};", "q r");
+    #[cfg(not(feature = "no_closure"))]
+    units("let p = (); let f = || p; let #{p?: #{q, r}} = #{p: p};", "q r");
+    #[cfg(not(feature = "no_closure"))]
+    #[cfg(not(feature = "no_function"))]
+    units("let p = (); let f = || p = 1; let #{p?: #{q, r}} = #{p: p};", "q r");
+
+    // Variables of the same block are reused
+    units("let q = 1; let r = 2; let #{p?: #{q, r}} = #{};", "q r");
+
+    // If there is something, it must match
+    let mut scope = Scope::new();
+
+    for script in [
+        "let #{p?: #{q}} = #{p: #{}};",
+        "let #{p?: #{q}} = #{p: 1};",
+        "let #{p?: #{q}} = #{p: #{q: 1, r: 2}};",
+        // Only what is within the missing property is optional
+        "let #{p?: #{q}, r} = #{};",
+        "let #{p?: #{q: #{r}}} = #{p: #{q: ()}};",
+        "let #{p: #{q}} = #{p: ()};",
+        "let #{p: #{q}} = #{};",
+    ] {
+        assert!(engine.run_with_scope(&mut scope, script).is_err(), "{script}");
+        assert!(scope.is_empty(), "{script}");
+    }
+
+    engine.set_fail_on_invalid_map_property(true);
+    assert!(engine.eval::<bool>("let #{p?: #{q}} = #{}; q == ()").unwrap());
 }
 
 #[cfg(not(feature = "no_object"))]

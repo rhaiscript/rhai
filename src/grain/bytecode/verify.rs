@@ -333,6 +333,7 @@ fn jump_targets(op: &Op, pools: &Pools, out: &mut Vec<u32>) {
         | Op::JumpIfFalse { target }
         | Op::JumpIfTrue { target }
         | Op::SkipIfNotUnit { target }
+        | Op::UnpackUnit { target, .. }
         | Op::PushHandler { target, .. }
         | Op::IterNext { exit: target, .. } => out.push(target),
         Op::Switch(index) => {
@@ -528,7 +529,14 @@ fn verify_chunk(
                 work_list.push((next, next_state));
             }
 
-            // The one instruction whose edges differ in more than where they
+            // The value to take apart is still there when falling through. Only
+            // the jump has replaced it.
+            Op::UnpackUnit { target, .. } => {
+                go(target, next_state)?;
+                work_list.push((next, state));
+            }
+
+            // The other instruction whose edges differ in more than where they
             // go: falling through carries the item it pushed and still holds
             // the iterator, while the exit edge has neither.
             Op::IterNext { exit, .. } => {
@@ -671,6 +679,8 @@ fn required_caps(op: &Op, pools: &Pools) -> Caps {
             Unpacking::Array | Unpacking::ArrayRest { .. } => Caps::ARRAY,
             Unpacking::Map { .. } => Caps::MAP,
         },
+        // Only looks for a `()`: the `Unpack` after it has the capability.
+        Op::UnpackUnit { .. } => Caps::empty(),
         Op::IsShared => Caps::SHARING,
 
         Op::CustomSyntax(..) => Caps::CUSTOM_SYNTAX,
@@ -831,6 +841,8 @@ fn effect(op: &Op, pools: &Pools) -> (usize, usize, usize) {
                 count + usize::from(rest),
             )
         }
+        // This is the jump. Falling through leaves everything as it is.
+        Op::UnpackUnit { depth, count, .. } => (*depth as usize + 1, 1, *count as usize),
 
         // Measures the element it is standing on without taking it: the
         // literal is still being built and every element it has so far is
@@ -1303,6 +1315,50 @@ mod tests {
             "a branch imbalance must be rejected, got {:?}",
             check(ops),
         );
+    }
+
+    /// The two edges of `UnpackUnit` hold different numbers of values, and both
+    /// have to be right.
+    #[test]
+    fn the_edges_of_unpack_unit_are_checked_separately() {
+        let ops = |count: u16, pushed: u32| {
+            let mut ops = vec![
+                Op::Unit,
+                Op::UnpackUnit {
+                    depth: 0,
+                    count,
+                    target: 2 + pushed,
+                },
+            ];
+            ops.extend((0..pushed).map(|_| Op::Unit));
+            ops.push(Op::Return);
+            ops
+        };
+
+        // One value, plus the ones pushed when falling through.
+        assert_eq!(check(ops(3, 2)), Ok(vec![3]));
+
+        for count in [0, 2, 4] {
+            assert!(
+                matches!(check(ops(count, 2)), Err(VerifyError::DepthConflict { .. })),
+                "got {:?}",
+                check(ops(count, 2)),
+            );
+        }
+
+        // The values on top of it count towards what the stack must hold.
+        assert!(matches!(
+            check(vec![
+                Op::Unit,
+                Op::UnpackUnit {
+                    depth: 1,
+                    count: 1,
+                    target: 2,
+                },
+                Op::Return,
+            ]),
+            Err(VerifyError::Underflow { .. }),
+        ));
     }
 
     #[test]

@@ -201,6 +201,8 @@ pub mod tag {
     pub const UNPACK_MAP: u8 = 0x53;
     /// [`Op::Unpack`](super::Op::Unpack) an object map and keep the rest.
     pub const UNPACK_MAP_REST: u8 = 0x54;
+    /// [`Op::UnpackUnit`](super::Op::UnpackUnit).
+    pub const UNPACK_UNIT: u8 = 0x55;
 }
 
 /// How wide each tag's instruction is, with 0 for the tags that are not one.
@@ -286,6 +288,7 @@ static WIDTHS: [u8; 256] = {
     widths[tag::UNPACK_ARRAY_REST as usize] = 7;
     widths[tag::UNPACK_MAP as usize] = 5;
     widths[tag::UNPACK_MAP_REST as usize] = 5;
+    widths[tag::UNPACK_UNIT as usize] = 9;
 
     #[cfg(not(feature = "no_ast"))]
     {
@@ -622,6 +625,16 @@ pub fn assemble(ops: &[Op]) -> Result<(Vec<u8>, Vec<u32>), AssembleError> {
                     code.extend_from_slice(&index.to_le_bytes());
                 }
             }
+            Op::UnpackUnit {
+                depth,
+                count,
+                target: to,
+            } => {
+                code.push(tag::UNPACK_UNIT);
+                code.extend_from_slice(&depth.to_le_bytes());
+                code.extend_from_slice(&count.to_le_bytes());
+                code.extend_from_slice(&target(*to)?.to_le_bytes());
+            }
 
             Op::CheckSize { index, is_map: map } => {
                 code.push(if *map {
@@ -871,6 +884,7 @@ fn encoded_width(op: &Op) -> usize {
             Unpacking::Array | Unpacking::Map { .. } => 5,
             Unpacking::ArrayRest { .. } => 7,
         },
+        Op::UnpackUnit { .. } => 9,
 
         Op::AssignNamed { op, .. } => match op {
             None => 3,
@@ -1062,6 +1076,11 @@ pub fn decode(code: &[u8], at: usize) -> Option<Op> {
                     keep: tag == tag::UNPACK_ARRAY_REST,
                 },
             },
+        },
+        tag::UNPACK_UNIT => Op::UnpackUnit {
+            depth: small(1)?,
+            count: small(3)?,
+            target: u32_at(code, at + 5)?,
         },
         tag::CHECK_ARRAY_SIZE => Op::CheckSize {
             index: small(1)?,
@@ -1259,6 +1278,11 @@ mod tests {
                 depth: 1,
                 count: 2,
                 kind: Unpacking::Map { keep_rest: true },
+            },
+            Op::UnpackUnit {
+                depth: 1,
+                count: 2,
+                target: 0,
             },
             Op::DeclareLocal {
                 name: 9,

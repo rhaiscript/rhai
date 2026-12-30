@@ -693,6 +693,22 @@ pub enum Op {
         /// What to take apart.
         kind: Unpacking,
     },
+    /// Look at the value that has `depth` values on top of it. If it is `()`,
+    /// put `count` `()`s in its place and jump to `target`.
+    ///
+    /// ## Purpose
+    ///
+    /// A nested pattern of an optional property: `#{ a?: [b, c] }`. When there is
+    /// nothing to take apart, `target` is after every [`Op::Unpack`] of the nested
+    /// pattern, and `count` is the number of values they would have left.
+    UnpackUnit {
+        /// How many values sit on top of the one to look at.
+        depth: u16,
+        /// How many `()`s to put in its place.
+        count: u16,
+        /// Where to jump to if it is `()`.
+        target: u32,
+    },
 
     /// Measure the value on top of the operand stack into the array or map
     /// literal being built, and raise

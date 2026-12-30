@@ -148,9 +148,19 @@ impl Engine {
             Pattern::Map(properties, rest, pos) => {
                 let names = properties.iter().map(|p| (&p.name, p.optional));
                 let items = self.unpack_map(value, names, rest.is_some(), *pos)?;
-                let patterns = properties.iter().map(|p| &p.pattern).chain(rest.as_deref());
+                let mut items = items.into_iter();
 
-                for (pattern, item) in patterns.zip(items) {
+                for (property, item) in properties.iter().zip(items.by_ref()) {
+                    let pattern = &property.pattern;
+
+                    if property.optional && pattern.is_nested() && item.is_unit() {
+                        // Nothing to take apart, so all the variables are `()`
+                        values.extend(pattern.variables().iter().map(|_| Dynamic::UNIT));
+                    } else {
+                        self.unpack_pattern(pattern, item, values)?;
+                    }
+                }
+                for (pattern, item) in rest.as_deref().into_iter().zip(items) {
                     self.unpack_pattern(pattern, item, values)?;
                 }
             }

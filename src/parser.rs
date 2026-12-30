@@ -3394,18 +3394,7 @@ impl Engine {
 
             let pattern = if match_token(state.input, &Token::Colon).0 {
                 // property : pattern
-                let pattern = self.parse_pattern(state, settings, access, names)?;
-
-                if optional && !matches!(pattern, Pattern::Skip(..) | Pattern::Variable(..)) {
-                    // There would be nothing to take apart if the property is missing
-                    return Err(PERR::BadInput(LexError::ImproperSymbol(
-                        PATTERN_OPTIONAL.into(),
-                        format!("The optional property '{name}' can only go to a variable or '_'"),
-                    ))
-                    .into_err(pos));
-                }
-
-                pattern
+                self.parse_pattern(state, settings, access, names)?
             } else if is_var_name {
                 // property
                 self.new_pattern_var(state, &settings, name, pos, access, names)?

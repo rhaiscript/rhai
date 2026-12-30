@@ -299,13 +299,10 @@ impl Generator {
         let mut values = Vec::new();
 
         for i in 0..self.rng.below(4) {
-            let mut optional = "";
-            let (pattern, value) = match self.rng.below(6) {
+            let optional = if is_map && self.rng.chance(3) { "?" } else { "" };
+            let (pattern, mut value) = match self.rng.below(6) {
                 0 if depth < 2 => self.pattern(names, depth + 1),
                 kind => {
-                    if is_map && self.rng.chance(3) {
-                        optional = "?";
-                    }
                     let pattern = if kind == 1 { "_".to_string() } else { self.pattern_var(names) };
                     (pattern, self.expression())
                 }
@@ -313,7 +310,10 @@ impl Generator {
             let key = if is_map { format!("k{i}") } else { String::new() };
             let colon = if is_map { ": " } else { "" };
             patterns.push(format!("{key}{optional}{colon}{pattern}"));
-            // An optional property can be missing
+            // An optional property can be `()` or missing
+            if !optional.is_empty() && self.rng.chance(4) {
+                value = "()".to_string();
+            }
             if optional.is_empty() || self.rng.chance(2) {
                 values.push(format!("{key}{colon}{value}"));
             }

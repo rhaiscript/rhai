@@ -1062,7 +1062,7 @@ impl Lowering {
     fn unpack(&mut self, pattern: &Pattern, mut depth: usize) {
         let small = |n: usize| u16::try_from(n).expect("checked against the slots limit");
 
-        let items: StaticVec<&Pattern> = match pattern {
+        let items: StaticVec<(&Pattern, bool)> = match pattern {
             Pattern::Skip(..) | Pattern::Variable(..) => return,
 
             #[cfg(not(feature = "no_index"))]
@@ -1077,7 +1077,7 @@ impl Lowering {
                 let depth = small(depth);
                 self.emit_at(Op::Unpack { depth, count, kind }, *pos);
 
-                items.iter().collect()
+                items.iter().map(|item| (item, false)).collect()
             }
 
             #[cfg(not(feature = "no_object"))]
@@ -1096,16 +1096,33 @@ impl Lowering {
 
                 items
                     .iter()
-                    .map(|item| &item.pattern)
-                    .chain(rest.as_deref())
+                    .map(|item| (&item.pattern, item.optional))
+                    .chain(rest.as_deref().map(|rest| (rest, false)))
                     .collect()
             }
         };
 
         // The items before each one stay on top of it, already taken apart.
-        for item in items {
+        for (item, optional) in items {
+            let leaves = item.leaves().len();
+
+            // Skip the whole nested pattern if there is nothing to take apart.
+            let missing = (optional && item.is_nested()).then(|| {
+                let site = self.code.len();
+                self.emit_at(
+                    Op::UnpackUnit {
+                        depth: small(depth),
+                        count: small(leaves),
+                        target: u32::MAX,
+                    },
+                    item.position(),
+                );
+                site
+            });
+
             self.unpack(item, depth);
-            depth += item.leaves().len();
+            self.patch_here_if(missing);
+            depth += leaves;
         }
     }
 
@@ -2549,6 +2566,7 @@ impl Lowering {
             | Op::JumpIfFalse { target: slot, .. }
             | Op::JumpIfTrue { target: slot, .. }
             | Op::SkipIfNotUnit { target: slot, .. }
+            | Op::UnpackUnit { target: slot, .. }
             | Op::IterNext { exit: slot, .. }
             | Op::PushHandler { target: slot, .. } => *slot = target,
             other => unreachable!("patched a {other:?}, which is not a jump"),
