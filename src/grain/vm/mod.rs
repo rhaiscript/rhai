@@ -629,7 +629,7 @@ impl<'e> Vm<'e> {
         level: usize,
         pos: Position,
     ) -> RhaiResult {
-        let Some(function) = program.function_named(name, args.len()) else {
+        let Some(function) = program.function_named(None, name, args.len()) else {
             return Err(Box::new(EvalAltResult::ErrorFunctionNotFound(
                 format!("{name} ({} args)", args.len()),
                 pos,
@@ -745,10 +745,21 @@ impl<'e> Vm<'e> {
 
     /// Similar to [`Engine::call_fn_with_options`].
     ///
+    /// A function matching the bound `this` receiver's type takes priority over
+    /// an untyped function. Without a receiver, only untyped functions are considered.
+    ///
     /// Not available under `no_function`.
     ///
     /// [`CallFnOptions::in_all_namespaces`] is ignored: this looks only in the
     /// [`Program`]'s own compiled functions.
+    ///
+    /// Use [`CallFnOptions::with_callbacks`] or [`CallFnOptions::with_lazy_callbacks`]
+    /// when native functions call compiled function pointers or closures back.
+    ///
+    /// Wrappers are installed for both global evaluation and the function call,
+    /// then removed even if either fails.
+    ///
+    /// The callback program may differ from the one supplying the entry function.
     #[cfg(not(feature = "no_function"))]
     pub fn call_fn_with_options<T: Variant + Clone>(
         &mut self,
@@ -779,7 +790,11 @@ impl<'e> Vm<'e> {
         // reach whatever the compiler left Rhai to interpret, and Rhai looks for
         // it in `global.lib`.
         let mut evaluated = Ok(());
-        let (result, returned) = self.with_environment(program, None, |vm| {
+        let wrappers = options
+            .grain_callbacks
+            .as_ref()
+            .map(|(program, lazy)| callback::wrappers(program, *lazy).into());
+        let (result, returned) = self.with_environment(program, wrappers, |vm| {
             if options.eval_ast {
                 // Run for the scope it leaves behind; the body's own value is
                 // not what the caller asked for. The main chunk gets no
@@ -787,7 +802,10 @@ impl<'e> Vm<'e> {
                 evaluated = unwind_exit(vm.run_main(program, scope)).map(|_| ());
             }
 
-            if let Some(function) = program.function_named(name, arg_values.len()) {
+            let typed = this
+                .as_ref()
+                .map(|value| vm.engine.map_type_name(value.type_name()));
+            if let Some(function) = program.function_named(typed, name, arg_values.len()) {
                 let (result, returned) = if evaluated.is_ok() {
                     vm.call_function_with_this(
                         program,
@@ -987,6 +1005,13 @@ impl<'e> Vm<'e> {
         let orig_source = mem::replace(&mut self.global.source, program.source().cloned());
         #[cfg(not(feature = "no_function"))]
         let orig_lib_len = self.global.lib.len();
+        // Temporary callback libraries must not reuse or leave cached resolutions.
+        #[cfg(not(feature = "no_function"))]
+        let orig_cache_len = wrappers.as_ref().map(|_| {
+            let len = self.caches.fn_resolution_caches_len();
+            self.caches.push_fn_resolution_cache();
+            len
+        });
         #[cfg(not(feature = "no_function"))]
         {
             if let Some(lib) = program.lib() {
@@ -1016,6 +1041,10 @@ impl<'e> Vm<'e> {
         }
         #[cfg(not(feature = "no_function"))]
         self.global.lib.truncate(orig_lib_len);
+        #[cfg(not(feature = "no_function"))]
+        if let Some(len) = orig_cache_len {
+            self.caches.rewind_fn_resolution_caches(len);
+        }
         self.global.source = orig_source;
 
         result
@@ -1496,8 +1525,8 @@ impl<'e> Vm<'e> {
                     }
                 }
 
-                // A method call is where Rhai tries the receiver's type before
-                // the plain name, and the only place it does. `argc` already
+                // A script method call tries the receiver's type before
+                // the plain name. `argc` already
                 // excludes the receiver, which is the arity the script side is
                 // keyed on.
                 //
@@ -1629,7 +1658,7 @@ impl<'e> Vm<'e> {
             None
         } else {
             program
-                .function_named(pointer.fn_name(), curried + args.len())
+                .function_named(None, pointer.fn_name(), curried + args.len())
                 .map(|f| (f.params.clone(), f.chunk))
         };
 
@@ -2424,7 +2453,7 @@ impl<'e> Vm<'e> {
             None
         } else {
             program
-                .function_named(pointer.fn_name(), curried + taken)
+                .function_named(None, pointer.fn_name(), curried + taken)
                 .map(|f| (f.params.clone(), f.chunk))
         };
 

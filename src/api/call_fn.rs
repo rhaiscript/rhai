@@ -63,6 +63,9 @@ impl Engine {
     /// Call a script function defined in an [`AST`] with multiple [`Dynamic`] arguments.
     /// Options are provided via the [`CallFnOptions`] type.
     ///
+    /// A function matching a bound `this` pointer's type takes priority over an untyped function.
+    // Without the `this` pointer, only untyped functions are considered.
+    ///
     /// If [`in_all_namespaces`](CallFnOptions::in_all_namespaces) is specified, the function will
     /// be searched in all namespaces instead, so registered native Rust functions etc. are also found.
     ///
@@ -201,7 +204,20 @@ impl Engine {
             #[cfg(not(feature = "unchecked"))]
             crate::func::ensure_no_data_race(name, args, false)?;
 
-            if let Some(fn_def) = ast.shared_lib().get_script_fn(name, args.len()) {
+            let hash = crate::calc_fn_hash(None, name, args.len());
+
+            #[cfg(not(feature = "no_object"))]
+            let typed_fn = this_ptr.as_deref().and_then(|value| {
+                let typed = self.map_type_name(value.type_name());
+                ast.shared_lib()
+                    .get_script_fn_by_hash(crate::calc_typed_method_hash(hash, typed))
+            });
+            #[cfg(feature = "no_object")]
+            let typed_fn = None;
+
+            if let Some((fn_def, _)) =
+                typed_fn.or_else(|| ast.shared_lib().get_script_fn_by_hash(hash))
+            {
                 self.call_script_fn(
                     global.into(),
                     caches,

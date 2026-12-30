@@ -10,8 +10,8 @@
 // that run all of them.
 use super::corpus;
 
-use rhai::grain::{Compiler, Vm};
-use rhai::{Dynamic, Engine, Scope};
+use rhai::grain::{Compiler, Program, Vm};
+use rhai::{CallFnOptions, Dynamic, Engine, FnPtr, Scope, AST, INT};
 
 /// Run a source through the VM with the callback wrappers installed.
 fn run(engine: &Engine, source: &str) -> Result<String, String> {
@@ -289,6 +289,219 @@ fn a_kept_closure_keeps_the_imports_of_its_script() {
     let f = saved.read().unwrap().clone().unwrap();
 
     assert_eq!(f.call::<String>(&engine, &ast, ()).unwrap(), "from m");
+}
+
+#[test]
+#[cfg(not(feature = "no_closure"))]
+fn a_direct_call_hands_a_captured_closure_to_some() {
+    let engine = corpus::engine();
+    let ast = engine
+        .compile(
+            r#"
+                fn lint(vars) {
+                    let ref_no = this.ref_no;
+                    let matched = vars.ref_no_prefix.some(|x| x in ref_no);
+                    this.count += 1;
+                    matched
+                }
+                let warmed = [0];
+                let ready = warmed.some(|x| x == 0);
+            "#,
+        )
+        .unwrap();
+    let program = Compiler::new().compile(&ast);
+    assert_eq!(program.residual_count(), 0);
+    let bytes = program.write().unwrap();
+    let loaded = Program::read(&bytes).unwrap();
+    let loaded_callbacks = Program::read(&bytes).unwrap().into_shared();
+    let program = program.into_shared();
+
+    for (program, callbacks) in [(&*program, &program), (&loaded, &loaded_callbacks)] {
+        for lazy in [false, true] {
+            for eval_ast in [false, true] {
+                for shared in [false, true] {
+                    let vars = engine.eval::<Dynamic>(r#"#{ ref_no_prefix: ["missing", "ABC"] }"#).unwrap();
+                    let state = || {
+                        let value = engine.eval::<Dynamic>(r#"#{ ref_no: "ABC123", count: 0 }"#).unwrap();
+                        if shared {
+                            value.into_shared()
+                        } else {
+                            value
+                        }
+                    };
+                    let mut state = state();
+                    let mut walked_state = state.flatten_clone();
+                    if shared {
+                        walked_state = walked_state.into_shared();
+                    }
+                    let expected: bool = engine
+                        .call_fn_with_options(CallFnOptions::new().bind_this_ptr(&mut walked_state).eval_ast(eval_ast), &mut Scope::new(), &ast, "lint", (vars.clone(),))
+                        .unwrap();
+                    assert!(expected);
+
+                    let options = CallFnOptions::new().bind_this_ptr(&mut state).eval_ast(eval_ast).rewind_scope(false);
+                    let options = if lazy { options.with_lazy_callbacks(callbacks) } else { options.with_callbacks(callbacks) };
+                    let mut scope = Scope::new();
+                    let mut vm = Vm::new(&engine);
+                    let result: bool = vm.call_fn_with_options(options, &mut scope, program, "lint", (vars.clone(),)).unwrap();
+                    assert_eq!(result, expected);
+                    assert_eq!(format!("{state:?}"), format!("{walked_state:?}"));
+                    assert_eq!(scope.get_value::<bool>("ready"), eval_ast.then_some(true));
+
+                    let err = vm
+                        .call_fn_with_options::<bool>(CallFnOptions::new().bind_this_ptr(&mut state).eval_ast(false), &mut Scope::new(), program, "lint", (vars,))
+                        .unwrap_err();
+                    assert!(format!("{err:?}").contains("ErrorFunctionNotFound"), "{err:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_direct_call_can_use_a_different_callback_program() {
+    let engine = corpus::engine();
+    let ast = engine.compile("fn lint(values) { values.some(Fn(\"accept\")) } fn accept(x) { false }").unwrap();
+    let callbacks_ast = engine.compile("fn accept(x) { x == 42 }").unwrap();
+    let expected_ast = ast.merge(&callbacks_ast);
+    let values = engine.eval::<Dynamic>("[1, 42]").unwrap();
+    assert!(engine.call_fn::<bool>(&mut Scope::new(), &expected_ast, "lint", (values.clone(),)).unwrap());
+    let program = Compiler::new().compile(&ast);
+    let callbacks = Compiler::new().compile(&callbacks_ast).into_shared();
+    let bytes = callbacks.write().unwrap();
+    let loaded_callbacks = Program::read(&bytes).unwrap().into_shared();
+
+    for callbacks in [&callbacks, &loaded_callbacks] {
+        for lazy in [false, true] {
+            let options = CallFnOptions::new();
+            let options = if lazy { options.with_lazy_callbacks(callbacks) } else { options.with_callbacks(callbacks) };
+            let mut vm = Vm::new(&engine);
+            assert!(vm.call_fn_with_options::<bool>(options, &mut Scope::new(), &program, "lint", (values.clone(),)).unwrap());
+            let err = vm.call_fn::<bool>(&mut Scope::new(), &program, "lint", (values.clone(),)).unwrap_err();
+            assert!(format!("{err:?}").contains("ErrorFunctionNotFound"), "{err:?}");
+        }
+    }
+}
+
+#[test]
+fn direct_callback_libraries_do_not_leak_cached_resolutions_between_calls() {
+    let engine = corpus::engine();
+    let ast = engine.compile("fn probe() { accept(42); accept(42) }").unwrap();
+    let program = Compiler::new().compile(&ast);
+    let yes = Compiler::new().compile(&engine.compile("fn accept(x) { true }").unwrap()).into_shared();
+    let no = Compiler::new().compile(&engine.compile("fn accept(x) { false }").unwrap()).into_shared();
+    for lazy in [false, true] {
+        let mut vm = Vm::new(&engine);
+        for (callbacks, expected) in [(&yes, true), (&no, false)] {
+            let options = CallFnOptions::new();
+            let options = if lazy { options.with_lazy_callbacks(callbacks) } else { options.with_callbacks(callbacks) };
+            assert_eq!(vm.call_fn_with_options::<bool>(options, &mut Scope::new(), &program, "probe", ()).unwrap(), expected);
+        }
+        let err = vm.call_fn::<bool>(&mut Scope::new(), &program, "probe", ()).unwrap_err();
+        assert!(format!("{err:?}").contains("ErrorFunctionNotFound"), "{err:?}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "no_closure"))]
+fn direct_callbacks_bind_the_native_receiver_separately_from_the_host_receiver() {
+    let engine = corpus::engine();
+    let ast = engine
+        .compile(
+            r#"
+                fn lint() {
+                    this += 1;
+                    let captured = this;
+                    let values = [40, 42];
+                    values.some(|| this == captured)
+                }
+            "#,
+        )
+        .unwrap();
+    let program = Compiler::new().compile(&ast);
+    let bytes = program.write().unwrap();
+    let program = Program::read(&bytes).unwrap().into_shared();
+    for lazy in [false, true] {
+        let mut state = Dynamic::from(41 as INT);
+        let mut walked_state = state.clone();
+        let expected: bool = engine
+            .call_fn_with_options(CallFnOptions::new().bind_this_ptr(&mut walked_state), &mut Scope::new(), &ast, "lint", ())
+            .unwrap();
+        assert!(expected);
+        let options = CallFnOptions::new().bind_this_ptr(&mut state);
+        let options = if lazy { options.with_lazy_callbacks(&program) } else { options.with_callbacks(&program) };
+        assert_eq!(Vm::new(&engine).call_fn_with_options::<bool>(options, &mut Scope::new(), &program, "lint", ()).unwrap(), expected);
+        assert_eq!(state.as_int().unwrap(), walked_state.as_int().unwrap());
+        assert_eq!(state.as_int().unwrap(), 42);
+    }
+}
+
+#[test]
+#[cfg(not(feature = "no_closure"))]
+fn a_closure_returned_by_a_direct_call_keeps_the_callback_program_alive() {
+    let engine = corpus::engine();
+    let ast = engine.compile("fn make(n) { |x| n - x }").unwrap();
+    let expected: FnPtr = engine.call_fn(&mut Scope::new(), &ast, "make", (10 as INT,)).unwrap();
+    let expected = expected.call::<INT>(&engine, &ast, (3 as INT,)).unwrap();
+    assert_eq!(expected, 7);
+
+    for lazy in [false, true] {
+        let pointer: FnPtr = {
+            let program = Compiler::new().compile(&ast);
+            let bytes = program.write().unwrap();
+            let program = Program::read(&bytes).unwrap().into_shared();
+            let options = CallFnOptions::new();
+            let options = if lazy { options.with_lazy_callbacks(&program) } else { options.with_callbacks(&program) };
+            Vm::new(&engine).call_fn_with_options(options, &mut Scope::new(), &program, "make", (10 as INT,)).unwrap()
+        };
+        assert_eq!(pointer.call::<INT>(&engine, &AST::empty(), (3 as INT,)).unwrap(), expected);
+    }
+}
+
+#[test]
+#[cfg(not(feature = "no_closure"))]
+fn direct_callback_errors_restore_wrappers_and_write_back_this() {
+    let engine = corpus::engine();
+    for global_failure in [false, true] {
+        let source = format!(
+            r#"
+                fn lint() {{
+                    this += 1;
+                    let captured = this;
+                    let values = [1];
+                    values.some(|x| {{ throw "callback failed"; x == captured }})
+                }}
+                {}
+            "#,
+            if global_failure { r#"let values = [1]; values.some(|x| { throw "global callback failed"; x == 1 });"# } else { "" },
+        );
+        let ast = engine.compile(source).unwrap();
+        let program = Compiler::new().compile(&ast);
+        assert_eq!(program.residual_count(), 0);
+        let bytes = program.write().unwrap();
+        let program = Program::read(&bytes).unwrap().into_shared();
+        for lazy in [false, true] {
+            let mut state = Dynamic::from(41 as INT);
+            let mut walked_state = state.clone();
+            let expected = engine
+                .call_fn_with_options::<bool>(CallFnOptions::new().bind_this_ptr(&mut walked_state), &mut Scope::new(), &ast, "lint", ())
+                .unwrap_err();
+            let options = CallFnOptions::new().bind_this_ptr(&mut state);
+            let options = if lazy { options.with_lazy_callbacks(&program) } else { options.with_callbacks(&program) };
+            let mut vm = Vm::new(&engine);
+            let err = vm.call_fn_with_options::<bool>(options, &mut Scope::new(), &program, "lint", ()).unwrap_err();
+            assert!(expected.to_string().contains("callback failed"), "{expected:?}");
+            assert!(err.to_string().contains("callback failed"), "{err:?}");
+            assert!(!format!("{err:?}").contains("ErrorFunctionNotFound"), "{err:?}");
+            assert_eq!(state.as_int().unwrap(), walked_state.as_int().unwrap());
+            assert_eq!(state.as_int().unwrap(), if global_failure { 41 } else { 42 });
+
+            let err = vm
+                .call_fn_with_options::<bool>(CallFnOptions::new().bind_this_ptr(&mut state).eval_ast(false), &mut Scope::new(), &program, "lint", ())
+                .unwrap_err();
+            assert!(format!("{err:?}").contains("ErrorFunctionNotFound"), "{err:?}");
+        }
+    }
 }
 
 /// A method call holds its receiver for write, so a closure that reads the same
