@@ -250,3 +250,19 @@ fn custom_type_states_stay_apart() {
 
     agree_with(&engine, r#"let a = tag 1; let b = tag 2; a * 10 + b"#, |_| {}, true);
 }
+
+/// Code that is given up on takes its custom syntax and `switch` tables with it, which
+/// point into it.
+#[test]
+#[cfg(not(feature = "no_function"))]
+fn code_that_is_not_lowered() {
+    let engine = engine_with_exec();
+
+    for skipped in ["exec { x };", "switch x { 1 => 2, _ => 3 }"] {
+        let source = format!(r#"fn f(x) {{ {skipped} eval("40") }} fn g() {{ 2 }} f(1) + g()"#);
+        let program = Compiler::new().compile(&engine.compile(&source).unwrap());
+
+        assert_eq!(program.num_functions(), 1, "{source}");
+        agree_with(&engine, &source, |_| {}, true);
+    }
+}
