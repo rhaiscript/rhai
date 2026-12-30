@@ -22,6 +22,7 @@ Bug fixes
 * Raising a decimal number to a negative power (e.g. `x ** -2`) once again returns the result instead of an `Exponential overflow` error. This was a regression in 1.17.0. The limit of 1 million on the exponent is removed, and `rust_decimal` 1.34.0 or later is now required (thanks [`@harmless-bot`](https://github.com/harmless-bot) [`#1306`](https://github.com/rhaiscript/rhai/pull/1306)).
 * `export let x` and `export const x` now export the new value of `x` when a variable of the same name is already defined earlier in the script, instead of the value of the last variable (thanks [`@taranjotbuilds`](https://github.com/taranjotbuilds) [`#1315`](https://github.com/rhaiscript/rhai/pull/1315)).
 * `Engine::set_max_modules` now stops import cycles (a module that imports itself, or modules that import each other), as documented, instead of overflowing the stack. A module now counts towards the limit while it is loading, so the modules that it imports in turn are checked against the right count (thanks [`@Mort1d`](https://github.com/Mort1d) [`#1310`](https://github.com/rhaiscript/rhai/pull/1310)).
+* In Rhai Grain, a dispatched op-assignment (e.g. `s += [s]`) now checks `max_string_size` against the mutated target, as the AST walker does, instead of letting the value grow past the limit (thanks [`@gofursp`](https://github.com/gofursp) [`#1317`](https://github.com/rhaiscript/rhai/pull/1317)).
 
 Enhancements
 ------------
