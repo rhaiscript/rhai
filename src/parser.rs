@@ -3068,9 +3068,8 @@ impl Engine {
 
         #[cfg(not(feature = "no_module"))]
         if is_export {
-            state
-                .stack
-                .add_alias_by_index(state.stack.len() - 1, name.clone());
+            let index = existing.unwrap_or(state.stack.len() - 1);
+            state.stack.add_alias_by_index(index, name.clone());
         }
 
         let var_def = (Ident { name, pos }, expr, idx).into();

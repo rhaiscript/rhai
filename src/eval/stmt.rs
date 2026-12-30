@@ -414,7 +414,8 @@ impl Engine {
 
                 #[cfg(not(feature = "no_module"))]
                 if let Some(alias) = _alias {
-                    scope.add_alias_by_index(scope.len() - 1, alias.as_str().into());
+                    let offset = index.map_or(1, |index| index.get());
+                    scope.add_alias_by_index(scope.len() - offset, alias.as_str().into());
                 }
 
                 Ok(Dynamic::UNIT)

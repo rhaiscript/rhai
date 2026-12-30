@@ -20,6 +20,7 @@ Bug fixes
 * Array `pad` now checks `max_string_size` and `max_map_size` before allocating, even when `max_array_size` is not set, so replicating a string/map padding item cannot allocate past those limits first (thanks [`@nxn3232-svg`](https://github.com/nxn3232-svg) [`#1307`](https://github.com/rhaiscript/rhai/pull/1307)).
 * Deserializing a `Dynamic` with `serde` no longer reinterprets memory when the target is another type with the same name (e.g. `Dynamic` from a different version of `rhai`). Internal casts between types are now checked, which removes most of the `unsafe` code (thanks [`@Ishant5436`](https://github.com/Ishant5436) [`#1299`](https://github.com/rhaiscript/rhai/pull/1299)).
 * Raising a decimal number to a negative power (e.g. `x ** -2`) once again returns the result instead of an `Exponential overflow` error. This was a regression in 1.17.0. The limit of 1 million on the exponent is removed, and `rust_decimal` 1.34.0 or later is now required (thanks [`@harmless-bot`](https://github.com/harmless-bot) [`#1306`](https://github.com/rhaiscript/rhai/pull/1306)).
+* `export let x` and `export const x` now export the new value of `x` when a variable of the same name is already defined earlier in the script, instead of the value of the last variable (thanks [`@taranjotbuilds`](https://github.com/taranjotbuilds) [`#1315`](https://github.com/rhaiscript/rhai/pull/1315)).
 
 Enhancements
 ------------
