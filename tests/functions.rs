@@ -26,6 +26,33 @@ fn test_functions() {
 }
 
 #[test]
+fn test_functions_params_as_variables() {
+    let engine = Engine::new();
+
+    // Parameters are writable, even when the argument is a constant
+    assert_eq!(engine.eval::<INT>("const X = 40; fn add(x) { x += 2; x } add(X) + X").unwrap(), 82);
+
+    // Each call has its own copies, found by name after an `eval`
+    assert_eq!(engine.eval::<INT>("fn fact(n) { let m = n; n = 0; if m <= 1 { 1 } else { m * fact(m - 1) } } fact(5)").unwrap(), 120);
+    assert_eq!(
+        engine
+            .eval::<INT>(r#"fn sub(first, second) { eval("let first = 100; second -= 8;"); first - second } sub(1, 66)"#)
+            .unwrap(),
+        42
+    );
+
+    // Arguments stay matched to their parameters
+    let script = "
+        fn foo(a, b, c, d, e, f, g, h, i, a_parameter_name_that_is_not_stored_inline) {
+            a + b * 2 + c * 4 + d * 8 + e * 16 + f * 32 + g * 64 + h * 128 + i * 256
+                + a_parameter_name_that_is_not_stored_inline * 512
+        }
+        foo(1, 0, 1, 0, 1, 0, 1, 0, 1, 1)
+    ";
+    assert_eq!(engine.eval::<INT>(script).unwrap(), 853);
+}
+
+#[test]
 fn test_functions_dynamic() {
     let mut engine = Engine::new();
 

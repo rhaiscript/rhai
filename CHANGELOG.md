@@ -23,6 +23,7 @@ Enhancements
 ------------
 
 * Calling a function with a variable as its first argument no longer needs `unsafe` code to keep the original value, and no longer checks the data size of a temporary copy (thanks [`@KemalG-u`](https://github.com/KemalG-u) [`#1304`](https://github.com/rhaiscript/rhai/pull/1304)).
+* Calling a script-defined function or closure with parameters is now faster. The parameter names are shared with the function definition instead of being allocated again for every call.
 
 
 Version 1.28.0
