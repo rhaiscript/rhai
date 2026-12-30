@@ -5017,6 +5017,9 @@ impl<'e> Vm<'e> {
                             .make_type_mismatch_err::<ImmutableString>(v.type_name(), path_pos)
                     })?;
 
+                    // Count the module before loading it, or an import cycle never reaches the limit
+                    self.global.num_modules_loaded += 1;
+
                     let resolver = self.global.embedded_module_resolver.clone();
 
                     let module = resolver
@@ -5058,6 +5061,14 @@ impl<'e> Vm<'e> {
                                 path.to_string(),
                                 path_pos,
                             )))
+                        })
+                        .map_err(|err| {
+                            // A module that fails to load does not count, unless the limit is reached
+                            if !matches!(err.unwrap_inner(), EvalAltResult::ErrorTooManyModules(..))
+                            {
+                                self.global.num_modules_loaded -= 1;
+                            }
+                            err
                         })?;
 
                     let (alias, must_be_indexed) = if alias.is_empty() {
@@ -5074,8 +5085,6 @@ impl<'e> Vm<'e> {
                         m.build_index();
                         self.global.push_import(alias, m);
                     }
-
-                    self.global.num_modules_loaded += 1;
                 }
 
                 code::tag::THROW => {

@@ -864,6 +864,9 @@ impl Engine {
 
                 let path_pos = expr.start_position();
 
+                // Count the module before loading it, or an import cycle never reaches the limit
+                global.num_modules_loaded += 1;
+
                 let resolver = global.embedded_module_resolver.clone();
 
                 let module = resolver
@@ -885,6 +888,13 @@ impl Engine {
                     })
                     .unwrap_or_else(|| {
                         Err(ERR::ErrorModuleNotFound(path.to_string(), path_pos).into())
+                    })
+                    .map_err(|err| {
+                        // A module that fails to load does not count, unless the limit is reached
+                        if !matches!(err.unwrap_inner(), ERR::ErrorTooManyModules(..)) {
+                            global.num_modules_loaded -= 1;
+                        }
+                        err
                     })?;
 
                 let (export, must_be_indexed) = if export.is_empty() {
@@ -901,8 +911,6 @@ impl Engine {
                     m.build_index();
                     global.push_import(export, m);
                 }
-
-                global.num_modules_loaded += 1;
 
                 Ok(Dynamic::UNIT)
             }
