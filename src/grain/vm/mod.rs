@@ -2131,6 +2131,11 @@ impl<'e> Vm<'e> {
 
         // The real scope may be borrowed by the target, and dispatch does not
         // read it anyway — operators resolve against the engine.
+        //
+        // `is_ref_mut` is set, as in the walker's op-assignment: the target
+        // is a place, so dispatch must check its size after mutating it
+        // (e.g. `s += [s]` past `max_string_size`), and a pure fallback
+        // operator must not consume it.
         let result = self.engine.exec_native_fn_call(
             &mut self.global,
             &mut self.caches,
@@ -2138,7 +2143,7 @@ impl<'e> Vm<'e> {
             Some(&op.op_assign),
             calc_fn_hash(None, op_assign_name, 2),
             &mut [target, &mut rhs],
-            false,
+            true,
             false,
             pos,
         );
@@ -2160,7 +2165,7 @@ impl<'e> Vm<'e> {
                     Some(&op.op),
                     calc_fn_hash(None, op_name, 2),
                     &mut [target, &mut rhs],
-                    false,
+                    true,
                     false,
                     pos,
                 )?;
