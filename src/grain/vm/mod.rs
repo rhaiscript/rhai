@@ -2665,10 +2665,7 @@ impl<'e> Vm<'e> {
         pos: Position,
     ) -> RhaiResultOf<Option<Dynamic>> {
         match name {
-            crate::engine::KEYWORD_IS_DEF_VAR => {
-                if argc != 1 {
-                    return Err(EvalAltResult::ErrorFunctionNotFound(name.to_string(), pos).into());
-                }
+            crate::engine::KEYWORD_IS_DEF_VAR if argc == 1 => {
                 let var_name = self.stack[first].as_immutable_string_ref().map_err(|typ| {
                     self.engine
                         .make_type_mismatch_err::<ImmutableString>(typ, pos)
@@ -2676,7 +2673,7 @@ impl<'e> Vm<'e> {
                 return Ok(Some(scope.contains(&var_name).into()));
             }
             #[cfg(not(feature = "no_function"))]
-            crate::engine::KEYWORD_IS_DEF_FN => {
+            crate::engine::KEYWORD_IS_DEF_FN if argc == 2 || argc == 3 => {
                 let (this_type, fn_name, arity) = match argc {
                     2 => {
                         let var_name = self.stack[first]
@@ -2692,7 +2689,7 @@ impl<'e> Vm<'e> {
                             .map_err(|typ| self.engine.make_type_mismatch_err::<INT>(typ, pos))?;
                         (None, var_name, arity as usize)
                     }
-                    3 => {
+                    _ => {
                         let this_type = self.stack[first]
                             .as_immutable_string_ref()
                             .as_deref()
@@ -2713,11 +2710,6 @@ impl<'e> Vm<'e> {
                             .as_int()
                             .map_err(|typ| self.engine.make_type_mismatch_err::<INT>(typ, pos))?;
                         (Some(this_type), var_name, arity as usize)
-                    }
-                    _ => {
-                        return Err(
-                            EvalAltResult::ErrorFunctionNotFound(name.to_string(), pos).into()
-                        )
                     }
                 };
 
