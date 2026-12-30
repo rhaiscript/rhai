@@ -524,6 +524,56 @@ fn test_module_file() {
     Module::eval_ast_as_new(Scope::new(), &ast, &engine).unwrap();
 }
 
+#[cfg(not(feature = "unchecked"))]
+#[test]
+fn test_module_import_cycle() {
+    use rhai::module_resolvers::FileModuleResolver;
+
+    let temp_dir = std::env::temp_dir().join(format!("rhai_import_cycle_test_{}", std::process::id()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+
+    for (name, script) in [
+        ("itself", r#"import "itself" as x;"#),
+        ("hello", r#"import "world" as x;"#),
+        ("world", r#"import "hello" as x;"#),
+        ("outer", r#"import "inner" as x;"#),
+        ("inner", "export const ANSWER = 42;"),
+        ("broken", "throw 1;"),
+        ("retry", r#"try { import "retry" as x; throw 1; } catch {} try { import "retry" as x; throw 1; } catch {} throw 2;"#),
+    ] {
+        std::fs::write(temp_dir.join(name).with_extension("rhai"), script).unwrap();
+    }
+
+    let mut engine = Engine::new();
+    engine.set_module_resolver(FileModuleResolver::new_with_path(&temp_dir));
+
+    let is_too_many = |engine: &Engine, script: &str| matches!(engine.run(script).unwrap_err().unwrap_inner(), EvalAltResult::ErrorTooManyModules(..));
+
+    // Modules importing themselves or each other
+    engine.set_max_modules(5);
+    assert!(is_too_many(&engine, r#"import "itself" as x;"#));
+    assert!(is_too_many(&engine, r#"import "hello" as x;"#));
+
+    // Once the limit is reached, catching the error does not make room for another attempt
+    engine.set_max_modules(20);
+    assert!(is_too_many(&engine, r#"import "retry" as x;"#));
+
+    // A module imported by another module counts as well
+    engine.set_max_modules(1);
+    engine.run(r#"import "inner" as x;"#).unwrap();
+    assert!(is_too_many(&engine, r#"import "outer" as x;"#));
+
+    // A module that fails to load does not count
+    for name in ["missing", "broken"] {
+        engine.run(&format!(r#"try {{ import "{name}" as x; throw 2; }} catch {{}} import "inner" as y;"#)).unwrap();
+    }
+
+    engine.set_max_modules(2);
+    engine.run(r#"import "outer" as x;"#).unwrap();
+
+    let _ = std::fs::remove_dir_all(temp_dir);
+}
+
 #[cfg(not(feature = "no_function"))]
 #[test]
 fn test_module_environ() {

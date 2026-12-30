@@ -15,6 +15,7 @@ Bug fixes
 * In Rhai Grain, `break` with a value that comes after a nested loop in the same statement now works properly (thanks [`@gavenren`](https://github.com/gavenren) [`#1292`](https://github.com/rhaiscript/rhai/pull/1292)).
 * Deserializing a `Dynamic` with `serde` no longer reinterprets memory when the target is another type with the same name (e.g. `Dynamic` from a different version of `rhai`). Internal casts between types are now checked, which removes most of the `unsafe` code (thanks [`@Ishant5436`](https://github.com/Ishant5436) [`#1299`](https://github.com/rhaiscript/rhai/pull/1299)).
 * Raising a decimal number to a negative power (e.g. `x ** -2`) once again returns the result instead of an `Exponential overflow` error. This was a regression in 1.17.0. The limit of 1 million on the exponent is removed, and `rust_decimal` 1.34.0 or later is now required (thanks [`@harmless-bot`](https://github.com/harmless-bot) [`#1306`](https://github.com/rhaiscript/rhai/pull/1306)).
+* `Engine::set_max_modules` now stops import cycles (a module that imports itself, or modules that import each other), as documented, instead of overflowing the stack. A module now counts towards the limit while it is loading, so the modules that it imports in turn are checked against the right count (thanks [`@Mort1d`](https://github.com/Mort1d)).
 
 Enhancements
 ------------
