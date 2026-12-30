@@ -73,6 +73,34 @@ fn test_math_float_to_int() {
     assert!(matches!(*engine.eval::<INT>("to_int(0.0 / 0.0)").expect_err("expects error"), EvalAltResult::ErrorArithmetic(..)));
 }
 
+#[cfg(not(feature = "only_i32"))]
+#[cfg(not(feature = "only_i64"))]
+#[cfg(not(feature = "unchecked"))]
+#[test]
+fn test_math_large_integer_to_int() {
+    let mut engine = Engine::new();
+
+    engine
+        .register_fn("to_u64", |x: &str| x.parse::<u64>().unwrap())
+        .register_fn("to_i128", |x: &str| x.parse::<i128>().unwrap())
+        .register_fn("to_u128", |x: &str| x.parse::<u128>().unwrap());
+
+    for script in [r#"to_int(to_u64("9223372036854775807"))"#, r#"to_int(to_i128("9223372036854775807"))"#, r#"to_int(to_u128("9223372036854775807"))"#] {
+        assert_eq!(engine.eval::<INT>(script).unwrap(), INT::MAX, "{script}");
+    }
+    assert_eq!(engine.eval::<INT>(r#"to_int(to_i128("-9223372036854775808"))"#).unwrap(), INT::MIN);
+
+    for script in [
+        r#"to_int(to_u64("9223372036854775808"))"#,
+        r#"to_int(to_u64("18446744073709551615"))"#,
+        r#"to_int(to_i128("9223372036854775808"))"#,
+        r#"to_int(to_i128("-9223372036854775809"))"#,
+        r#"to_int(to_u128("18446744073709551616"))"#,
+    ] {
+        assert!(matches!(*engine.eval::<INT>(script).expect_err(script), EvalAltResult::ErrorArithmetic(..)), "{script}");
+    }
+}
+
 #[test]
 fn test_math_parse() {
     let engine = Engine::new();

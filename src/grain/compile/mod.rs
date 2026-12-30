@@ -951,8 +951,7 @@ impl Lowering {
             // would be one nothing can reach, counted against a program that
             // does not need it. Only this function's are dropped: the ones
             // below `first_residual` belong to code that is staying.
-            self.code.truncate(first_op);
-            self.positions.truncate(first_op);
+            self.rewind(first_op);
             self.residuals.truncate(first_residual);
             return None;
         }
@@ -2370,10 +2369,29 @@ impl Lowering {
     ///
     /// Only safe for a region no surviving jump points into or out of. A chain
     /// qualifies because it emits its operands and then one instruction, and
-    /// gives up before emitting that instruction; so does the single jump
-    /// [`Lowering::drop_idle_jump`] takes back, which goes with its site.
+    /// gives up before emitting that instruction; so does the body of a function,
+    /// and the single jump [`Lowering::drop_idle_jump`] takes back, which goes with
+    /// its site.
+    ///
+    /// # IMPORTANT
+    ///
+    /// Dropping an instruction is not always enough. [`Op::Switch`] and
+    /// [`Op::CustomSyntax`] each have an entry in a table of their own, which holds
+    /// addresses in the code. The entry has to go with the instruction, or it is left
+    /// pointing at code that is no longer there, and compiling the program may panic.
+    ///
+    /// Any new instruction with such a table must be added to the `match` below.
     fn rewind(&mut self, mark: usize) {
-        self.code.truncate(mark);
+        // Each entry is added right before its instruction, so the ones after it
+        // belong to later instructions, which go too.
+        for op in self.code.drain(mark..).rev() {
+            match op {
+                Op::Switch(index) => self.switches.truncate(index as usize),
+                #[cfg(not(feature = "no_custom_syntax"))]
+                Op::CustomSyntax(index) => self.custom_syntax.truncate(index as usize),
+                _ => (),
+            }
+        }
         self.positions.truncate(mark);
     }
 
