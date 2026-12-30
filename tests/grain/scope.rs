@@ -370,6 +370,33 @@ fn a_local_shadows_the_caller_without_disturbing_it() {
     );
 }
 
+/// A `return` leaves every block it is inside, so what they declared must not
+/// stay behind in the caller's scope. What the script declared before it does.
+#[test]
+fn a_return_inside_a_block_drops_what_the_block_declared() {
+    for source in [
+        "let a = 1; if a == 1 { let b = 2; return b; } a",
+        "let a = 1; { let b = 2; { let c = 3; if c == 3 { return a + b + c; } } }",
+        "let a = 1; for i in 0..3 { let b = i; if i == 1 { return b; } }",
+        "let a = 1; for (i, n) in 5..8 { if n == 1 { return i; } }",
+        "let a = 1; while a < 9 { let b = a; a += 1; if b == 3 { return; } }",
+        "let a = 1; try { throw 42; } catch (err) { return err; }",
+        "let a = 1; let b = { let c = 2; return c; };",
+        "let a = 1; const X = { let a = 2; return a; }; a",
+        "let a = 1; switch a { 1 => { let b = 2; return b; } _ => 0 }",
+        "let a = 1; let b = 2; return a + b; let c = 3;",
+    ] {
+        agree(source, |_| {}, true);
+        agree(
+            source,
+            |s| {
+                s.push("a", 100 as INT).push("c", 200 as INT);
+            },
+            true,
+        );
+    }
+}
+
 #[test]
 fn a_caller_constant_cannot_be_assigned_to() {
     let constant = |s: &mut Scope| {

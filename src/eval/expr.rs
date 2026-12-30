@@ -107,22 +107,31 @@ impl Engine {
             return Ok(val.into());
         }
 
-        // Finally, see if it is a script function name and return a function pointer
+        // Finally, see if it is a script function name and return a function pointer.
+        // Start from the innermost script, as a function call does.
         #[cfg(not(feature = "no_function"))]
-        if let Some(fn_def) = global
-            .lib
-            .iter()
-            .find_map(|m| m.get_script_fn_named(var_name, None))
-        {
+        if let Some((module, fn_def)) = global.lib.iter().rev().find_map(|m| {
+            m.get_script_fn_named(var_name, None)
+                .map(|fn_def| (m, fn_def))
+        }) {
+            let num_params = fn_def.params.len();
+            let hash = crate::calc_fn_hash(None, &fn_def.name, num_params);
+
+            // A function that comes from a module already has its own environment
+            let env = module.get_script_fn_by_hash(hash).and_then(|(_, env)| env);
+            let env = env.cloned().unwrap_or_else(|| {
+                // Make sure that constants defined later are also seen by the function
+                #[cfg(not(feature = "no_module"))]
+                global.constants.get_or_insert_with(Default::default);
+
+                crate::Shared::new((&*global).into())
+            });
+
             let val: Dynamic = crate::FnPtr {
                 name: var_name.clone(),
                 curry: <_>::default(),
-                #[cfg(not(feature = "no_function"))]
-                env: None,
-                typ: crate::types::fn_ptr::FnPtrType::Script {
-                    num_params: fn_def.params.len(),
-                    hash: crate::calc_fn_hash(None, &fn_def.name, fn_def.params.len()),
-                },
+                env: Some(env),
+                typ: crate::types::fn_ptr::FnPtrType::Script { num_params, hash },
             }
             .into();
             return Ok(val.into());

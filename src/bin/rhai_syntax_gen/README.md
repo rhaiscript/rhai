@@ -290,27 +290,31 @@ Multi = 'multi' size:('small' | 'large') length:('short' | 'long')
 ```
 
 For `multi large short`, `captures.branches` contains, in order,
-`("size", "alt_1")` and `("length", "alt_0")`. Alternatives are numbered
+`("size", Some(1))` and `("length", Some(0))`. Alternatives are numbered
 starting at zero. Inspect them by label rather than relying only on their
 position:
 
 ```rust
 let size = captures.branches.iter().find(|branch| branch.label == "size");
-match size.map(|branch| branch.choice) {
-    Some("alt_0") => { /* small */ }
-    Some("alt_1") => { /* large */ }
+match size.and_then(|branch| branch.choice) {
+    Some(0) => { /* small */ }
+    Some(1) => { /* large */ }
     _ => return Err("missing or unexpected size branch".into()),
 }
 ```
 
 `captures.branch` is the last entry in `captures.branches`. Use `branches`
 when a syntax can select multiple alternatives. If the matched path records
-no branch choices, the generator supplies `main` with the rule name as its
-label.
+no branch choices, the generator supplies one branch with the rule name as its
+label and `choice: None`. Real choices have `choice: Some(index)`; there are no
+`alt_N` strings to construct, intern, or allocate during evaluation.
 
-A bounded repetition with more than one allowed positive count also reports
-a branch for nonzero matches. `alt_0` means the smallest allowed positive
-count, `alt_1` means one more, and so on. A zero match does not add a branch.
+A repetition with more than one allowed positive count also reports
+a branch for nonzero matches, including unbounded repeats. Index `0` means the
+smallest allowed positive count, index `1` means one more, and so on. A zero match
+does not add a branch. For example, `step{2,}` reports `Some(count - 2)`, while
+`step*` reports `Some(count - 1)` for positive counts.
+
 A label on a variable-count repeat with a positive minimum names that branch;
 labels inside the repeated unit still capture values.
 
@@ -330,8 +334,8 @@ find 42 where true order name order age descending
 The `filter` capture is absent when `where` is absent. Each `order` clause
 adds a separate `key` capture, in source order. The handler can use
 `captures.captures.iter().filter(|capture| capture.name == "key")` to visit
-all of them. `mode` is a branch label, with `alt_0` for `ascending` and
-`alt_1` for `descending`.
+all of them. `mode` is a branch label, with `Some(0)` for `ascending` and
+`Some(1)` for `descending`.
 
 ## Grammar reference
 
@@ -352,51 +356,108 @@ callback files are write-once. A rule can contain:
 | Alternative | `('small' \| 'large')` |
 | Optional clause | `('where' filter:'$expr$')?` |
 | Bounded repetition | `('step'){0,2}`, `('step'){2}` |
+| Unbounded repetition | `('step')*`, `('step')+`, `('step'){2,}` |
+| Separated repetition | `List = 'list' '[' item:'$ident$',* ']'` |
 | Node reference | `Query = 'find' Part` followed by `Part = 'step'` |
 
-Bounded repetition is a generator extension: `{n}` means exactly `n`, and
-`{min,max}` includes both endpoints. See [generation limits](#generation-limits)
-for the limits on repetition and nesting.
+`{n}` means exactly `n`, and `{min,max}` includes both endpoints. These bounded
+forms remain supported. `*` means zero or more occurrences, `+` means one or
+more, and `{min,}` means at least `min` with no maximum. `+` and brace forms are
+generator extensions to Ungrammar. `{,max}` is not supported; use `{0,max}`.
 
-Unbounded `*`, recursive node references, unsupported markers, empty syntax
-variants, and variants beginning with a marker are rejected. The first segment
+A single unquoted punctuation character immediately before `*` or `+` separates
+repeated items. For example, `List = 'list' '[' item:'$ident$',* ']'` accepts
+comma-separated identifiers, including an empty list, while
+`Dotted = 'dotted' '[' item:'$ident$'.+ ']'` accepts one or more
+dot-separated identifiers. The unit, separator, and repeat operator must be
+adjacent; whitespace on either side disables this shorthand. Longer punctuation
+runs are rejected because Rhai may tokenize them as a single operator. The
+separator is required only between items, so a trailing separator is not
+accepted. Use quoted terminals for ordinary repeats, such as `'item' ','*` for
+an item followed by zero or more commas.
+See [generation limits](#generation-limits) for the limits on repetition and
+nesting.
+
+Omitting the maximum opts into trusting the script's repetition length; the
+generator imposes no hidden runtime count cap. Use `{min,max}` when a DSL clause
+needs an explicit bound. Very long unbounded clauses can make prefix replay
+expensive, so prefer bounded clauses when scripts are untrusted.
+
+An unbounded repeat's body must consume at least one segment on every match.
+Bodies such as `('step'?)*` and `('step'*)+` are rejected: they could repeat
+without consuming input. Ambiguous splits such as `'step'* 'step'*` are also
+rejected, even though each body consumes input.
+
+Recursive node references, unsupported markers, empty syntax variants, and
+variants beginning with a marker are rejected. The first segment
 must be a literal discriminator. Every named node is also treated as a rule
 to validate and generate, including nodes referenced by other nodes.
 
 ## Graph and generation limits
 
-The generator compiles a graph of grammar positions rather than a list of
-complete paths. A bounded repeat adds one copy of its unit per possible
-occurrence, with edges to exit at the allowed counts. For example,
-`('a' | 'b'){1,64}` has more than 2^64 possible paths but needs only 64
-copies of the unit. There is no direct limit on the number of complete
-paths, and the graph and trace do not depend on the width of Rhai's `INT`.
+The generator validates a graph of grammar positions rather than enumerating
+complete paths. Validation and emission share one copy of each repeat body.
+Validation tracks bounded counters exactly and saturates unbounded counters at
+their minimum: further occurrences then have the same possible continuations.
+It checks empty unbounded bodies by following non-consuming graph edges only.
+The emitted parser tracks occurrence counts in per-path scratch state, including
+nested repetitions. Numeric choice indices need no static string table.
+There is no direct limit on the number of complete paths, and
+neither the graph nor the capture state depends on the width of Rhai's `INT`.
 
-During script compilation, the generated parser tracks reachable positions
-in Rhai's `Dynamic` callback state. Once it accepts, it stores only the
-matched path as a compact trace. During evaluation, it uses that trace to
-build the captures and branch choices for the handler, in buffers that hold
-up to 8 entries each on the stack and use the heap only for larger matches.
-Rhai still parses and provides the unevaluated expression inputs.
+Fixed sequences use the length of Rhai's consumed-symbol history to request
+the next segment and have a precomputed capture layout. A module containing
+only fixed sequences omits the graph interpreter entirely. Other ordinary
+rules replay that history on each callback, tracking positions and repetition
+counters without retaining speculative captures. They reconstruct captures
+once, on acceptance. For a bounded-width frontier, replay is quadratic in the
+number of custom-syntax segments, not the number of tokens inside a Rhai
+expression or block. This favors modest DSL clauses over very long custom
+syntaxes. Raw rules retain incremental state instead: character callbacks are
+never replayed.
+
+Acceptance stores finalized capture records in a built-in string, so they
+survive Grain serialization and work without Rhai's optional object-map or
+array support. Evaluation reads these records without walking the grammar,
+using buffers that hold up to 8 entries each on the stack and use the heap
+only for larger matches. Rhai still parses and provides the unevaluated
+expression inputs. The runtime remains embedded in each generated module,
+allowing independently generated versions to coexist.
+
+For example, `Query = 'query' value:'$expr$'` finalizes to:
+
+```text
+syntax 0 1 1 1 0
+input 0
+span value 0 1
+```
+
+The header holds the rule index and the counts of expression inputs, values,
+captures, and branches. `span` uses a half-open range of value indices; branch
+records have the form `branch label index`. Literal and raw values use
+`literal byte_length:text` and `raw byte_length:text`, followed by a newline.
+Byte lengths preserve embedded newlines, NUL characters, and Unicode without
+escaping. This readable internal format is not JSON and is not a public API;
+regenerate registration files together with their grammar.
 
 ### Generation limits
 
 | Limit | Maximum | Scope |
 | --- | ---: | --- |
-| Bounded repetition nesting | 128 levels | Nested repeat units during normalization |
-| Normalized grammar | 4 MiB (4,194,304 bytes) | One grammar, including synthetic nodes for bounded repeats |
+| Repetition nesting | 128 levels | Nested repeat units during normalization |
+| Normalized grammar | 4 MiB (4,194,304 bytes) | One grammar, including synthetic nodes for repeats |
 | Graph lowering depth | 256 levels | One rule, counting nested constructs and node references |
-| Graph size | 65,536 nodes | One grammar, including token, decision, capture, and other bookkeeping nodes |
+| Graph size | 65,536 nodes | One grammar, including token, decision, capture, and repeat-control nodes |
 | Lookahead states | 16,384 | Total reachable sets visited while checking all starting keywords |
 | Lookahead traversal | 1,000,000 steps | Total starting positions, node visits, and non-consuming edges counted during validation |
 
-There is no separate maximum repetition count; bounds must fit the generator
-platform's `usize` and are subject to the limits above. The practical maximum
-depends on the repeated unit and the rest of the grammar.
+Explicit bounds must fit the generator platform's `usize` and are subject to
+the validation limits above. An omitted maximum creates a cycle rather than
+expanding infinitely many counts; it does not require an arbitrary bound.
 
-These are generator limits, not limits on a running Rhai script. Nested
-repeats and reused rule bodies can still multiply the number of graph
-positions. Overlapping prefixes can make the lookahead checks visit many sets
+These are generator limits, not limits on a running Rhai script.
+Nested repeats and reused rule bodies can still multiply validation states.
+Overlapping prefixes can make the lookahead checks visit many sets
 of positions, even when the graph is small. If generation reports a limit,
 reduce the repetition bounds or nesting, or give overlapping clauses more
 distinct literal prefixes.

@@ -194,6 +194,7 @@ fn applies_to_this_build(name: &str) -> bool {
     if name.starts_with("this_")
         || name.starts_with("error_this_")
         || name.starts_with("fn_")
+        || name.starts_with("is_def_fn")
         || name.starts_with("call_style_")
         || matches!(
             name,
@@ -204,7 +205,7 @@ fn applies_to_this_build(name: &str) -> bool {
                 | "for_return_from_body"
                 | "fn_call_captures_parent_scope"
                 | "fnptr_call_captures_parent_scope"
-                | "is_def_fn"
+                | "error_is_def_fn_not_a_string"
                 | "map_computed_order"
                 | "map_template_clone_isolation"
                 | "map_template_pointer_environment"
@@ -343,6 +344,8 @@ fn applies_to_this_build(name: &str) -> bool {
                 | "closure_map_binds_this"
                 | "closure_map_takes_an_argument"
                 | "closure_shared_op_assign"
+                | "is_def_fn_name_in_this"
+                | "is_def_fn_typed_method_in_variables"
                 | "closure_shared_write"
                 | "empty_literals_nested_in_computed_ones"
                 | "empty_map_nested_in_a_computed_map"
@@ -359,6 +362,9 @@ fn applies_to_this_build(name: &str) -> bool {
                 | "error_property_on_a_variable"
                 | "error_this_is_not_inherited"
                 | "fn_mutating_method"
+                | "fn_ptr_bare_name_call"
+                | "fn_ptr_bare_name_curried"
+                | "fn_ptr_bare_name_with_eval"
                 | "fn_ptr_call"
                 | "fn_ptr_curried"
                 | "fn_ptr_from_dynamic_name"
@@ -528,6 +534,10 @@ pub const CASES: &[Case] = &[
     case("let_from_block", "let a = 3; let y = { let z = a; z * 2 }; y"),
     case("is_def_var_true", r#"let a = 42; is_def_var("a")"#),
     case("is_def_var_false", r#"let a = 42; is_def_var("b")"#),
+    case("is_def_var_name_in_variable", r#"let n = "n"; is_def_var(n)"#),
+    case("is_def_var_absent_name_in_variable", r#"let n = "x"; is_def_var(n)"#),
+    case("error_is_def_var_not_a_string", "let n = 42; is_def_var(n)"),
+    case("error_is_def_var_wrong_arity", r#"let n = "n"; is_def_var(n, 1)"#),
     // A block among a call's arguments, where the scope grows while operands
     // are already on the stack.
     case("block_as_argument", "fn add(a, b) { a + b } let n = 2; add({ let t = n; t + 1 }, 10)"),
@@ -543,6 +553,10 @@ pub const CASES: &[Case] = &[
     case("fn_call_captures_parent_scope", r#"fn foo(x) { x + y * z }  let x = 42; let y = 1; let z = 9; foo!(x)"#),
     case("fnptr_call_captures_parent_scope", r#"fn foo(x) { let h = b + 42 + x; } let b = 999; let h = 123; let f = Fn("foo"); call!(f, 1); h"#),
     case("is_def_fn", r#"fn add(x, y) { x + y } is_def_fn("add", 2)"#),
+    case("is_def_fn_name_in_variable", r#"fn add(x, y) { x + y } let n = "add"; is_def_fn(n, 2)"#),
+    case("is_def_fn_name_in_this", r#"fn add(x, y) { x + y } fn check() { is_def_fn(this, 2) } let n = "add"; n.check()"#),
+    case("is_def_fn_typed_method_in_variables", r#"fn int.add(x) { this + x } let t = "int"; let n = "add"; is_def_fn(t, n, 1)"#),
+    case("error_is_def_fn_not_a_string", "fn add(x, y) { x + y } let n = 42; is_def_fn(n, 2)"),
     // Kept shallow deliberately: Rhai's default call-depth limit is far lower
     // in debug builds than in release, and this case is about recursion working
     // at all, not about the limit. The limit gets its own case.
@@ -607,6 +621,11 @@ pub const CASES: &[Case] = &[
     // In a block for the same reason the closure cases are: what the pointer
     // *does* matches, what it renders as does not.
     case("fn_ptr_call", "fn triple(x) { x * 3 } let r = 0; { let f = Fn(\"triple\"); r = f.call(4); } r"),
+    // The bare name of a script function is a pointer to it.
+    case("fn_ptr_bare_name_call", "fn triple(x) { x * 3 } triple.call(4)"),
+    case("fn_ptr_bare_name_curried", "fn add(a, b) { a + b } fn run() { add.curry(10).call(5) } run()"),
+    // `eval` keeps the function out of the compiled ones.
+    case("fn_ptr_bare_name_with_eval", "fn f() { let x = 1; eval(\"x + 41\") } let r = f.call(); { let g = f; r += g.call(); } r"),
     // The same through a name that is not a constant, so Rhai's optimizer
     // cannot fold it into a pointer carrying an environment.
     case("fn_ptr_from_dynamic_name", "fn triple(x) { x * 3 } let n = \"trip\" + \"le\"; let f = Fn(n); f.call(4)"),

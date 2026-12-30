@@ -2,7 +2,7 @@
 //!
 //! The pipeline has three parts:
 //!
-//! 1. Normalize the grammar and encode each bounded repeat as an ordinary
+//! 1. Normalize the grammar and encode each repeat as an ordinary
 //!    Ungrammar node reference with bounds in a side table. Ungrammar parses
 //!    the resulting source without needing to know about repeat syntax.
 //! 2. Lower the parsed rules to a graph and check each starting keyword for
@@ -15,7 +15,19 @@ mod graph;
 
 const MAX_NORMALIZED_GRAMMAR_BYTES: usize = 4 * 1024 * 1024;
 const MAX_NESTED_REPETITIONS: usize = 128;
-type Repetitions = std::collections::BTreeMap<String, (usize, usize)>;
+
+/// Repetition bounds and optional one-character separator for a normalized node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RepeatSpec {
+    /// Minimum number of matched occurrences.
+    min: usize,
+    /// Maximum number of matched occurrences, or `None` for an unbounded repeat.
+    max: Option<usize>,
+    /// Punctuation token required between occurrences, never after the final one.
+    separator: Option<String>,
+}
+
+type Repetitions = std::collections::BTreeMap<String, RepeatSpec>;
 
 /// Generated source and registration metadata.
 #[derive(Debug, Clone)]
@@ -85,7 +97,7 @@ fn rust_identifier(name: &str) -> String {
         previous = Some(ch);
     }
     if value.is_empty() {
-        "_rule".to_string()
+        "symbol_rule".to_string()
     } else if value.chars().next().unwrap().is_ascii_digit() {
         format!("rule_{value}")
     } else {
@@ -93,11 +105,10 @@ fn rust_identifier(name: &str) -> String {
     }
 }
 
-// Ungrammar has no bounded-repeat syntax. Substitute a fresh node reference
-// for each `unit{min,max}`, append its `Name = unit` definition, and record
-// the bounds separately. An outer repeat can reference an inner synthetic
-// node without copying its body. The graph builder inlines these nodes with
-// their recorded bounds instead of exposing them as registrations.
+// Normalize repeat operators to fresh node references, append each unit's
+// definition, and record its bounds and optional separator. An outer repeat can
+// reference an inner synthetic node without copying its body. The graph builder
+// lowers these nodes without exposing them as registrations.
 fn expand_bounded_repetitions(source: &str) -> Result<(String, Repetitions), String> {
     let mut output = String::new();
     let mut rest = source;
@@ -111,28 +122,51 @@ fn expand_bounded_repetitions(source: &str) -> Result<(String, Repetitions), Str
     while let Some(open) = find_repeat_open(rest) {
         ensure_normalized_size(output.len(), open)?;
         output.push_str(&rest[..open]);
-        let Some(close) = rest[open..].find('}') else {
-            return Err("malformed bounded repetition: missing `}`".to_string());
-        };
-        let close = open + close;
-        let bounds = rest[open + 1..close].trim();
-        let (minimum, maximum) = if let Some((min, max)) = bounds.split_once(',') {
-            (parse_bound(min, "minimum")?, parse_bound(max, "maximum")?)
+        let (close, minimum, maximum) = if rest.as_bytes()[open] == b'{' {
+            let close = open
+                + rest[open..]
+                    .find('}')
+                    .ok_or("malformed bounded repetition: missing `}`")?;
+            let bounds = rest[open + 1..close].trim();
+            let (minimum, maximum) = if let Some((min, max)) = bounds.split_once(',') {
+                (
+                    parse_bound(min, "minimum")?,
+                    if max.trim().is_empty() {
+                        None
+                    } else {
+                        Some(parse_bound(max, "maximum")?)
+                    },
+                )
+            } else {
+                let value = parse_bound(bounds, "bound")?;
+                (value, Some(value))
+            };
+            (close, minimum, maximum)
         } else {
-            let value = parse_bound(bounds, "bound")?;
-            (value, value)
+            // Normalize both postfix operators through the same repeat-node
+            // path as braces, so nesting, naming, and validation stay shared.
+            (open, usize::from(rest.as_bytes()[open] == b'+'), None)
         };
-        if minimum > maximum {
+        if maximum.map_or(false, |max| minimum > max) {
             return Err(format!(
-                "malformed bounded repetition: minimum {minimum} exceeds maximum {maximum}"
+                "malformed bounded repetition: minimum {minimum} exceeds maximum {}",
+                maximum.unwrap()
             ));
         }
-        let unit_start = find_repeat_unit_start(&output, rest, open);
-        let unit = output[unit_start..].to_string();
+        let (prefix_end, separator) = if rest.as_bytes()[open] == b'{' {
+            (output.len(), None)
+        } else {
+            match unquoted_separator(&output)? {
+                Some((start, separator)) => (start, Some(separator)),
+                None => (output.len(), None),
+            }
+        };
+        let unit_start = find_repeat_unit_start(&output[..prefix_end], rest, open);
+        let unit = output[unit_start..prefix_end].trim_end().to_string();
         output.truncate(unit_start);
         let remainder = &rest[close + 1..];
 
-        if maximum > 0 {
+        if maximum != Some(0) {
             let depth = unit
                 .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
                 .filter_map(|name| depths.get(name))
@@ -142,7 +176,7 @@ fn expand_bounded_repetitions(source: &str) -> Result<(String, Repetitions), Str
                 + 1;
             if depth > MAX_NESTED_REPETITIONS {
                 return Err(format!(
-                    "bounded repetitions cannot be nested more than {MAX_NESTED_REPETITIONS} levels"
+                    "repetitions cannot be nested more than {MAX_NESTED_REPETITIONS} levels"
                 ));
             }
             // Ungrammar node names do not accept digits. Use a letter suffix
@@ -171,7 +205,50 @@ fn expand_bounded_repetitions(source: &str) -> Result<(String, Repetitions), Str
             ensure_normalized_size(definitions.len(), definition.len())?;
             definitions.push_str(&definition);
             depths.insert(name.clone(), depth);
-            repetitions.insert(name, (minimum, maximum));
+            repetitions.insert(
+                name,
+                RepeatSpec {
+                    min: minimum,
+                    max: maximum,
+                    separator,
+                },
+            );
+        }
+
+        // One bare punctuation character immediately before `*` or `+` is
+        // generator sugar for a separator between repeated units. Require it to
+        // touch the unit: `'item'.+` is dot-separated items, while `'item' .+`
+        // is not sugar. Keep multi-character operators out of this extension:
+        // Rhai may tokenize them as one symbol rather than individual characters.
+        fn unquoted_separator(prefix: &str) -> Result<Option<(usize, String)>, String> {
+            let mut start = prefix.len();
+            for (index, ch) in prefix.char_indices().rev() {
+                if !unquoted_separator_char(ch) {
+                    break;
+                }
+                start = index;
+            }
+            if start == prefix.len()
+                || start == 0
+                || prefix[..start]
+                    .chars()
+                    .next_back()
+                    .map_or(true, char::is_whitespace)
+            {
+                return Ok(None);
+            }
+            if prefix[start..].chars().count() > 1 {
+                return Err("separated repetition supports one punctuation character".into());
+            }
+            Ok(Some((start, prefix[start..].to_string())))
+        }
+
+        fn unquoted_separator_char(ch: char) -> bool {
+            ch.is_ascii_punctuation()
+                && !matches!(
+                    ch,
+                    '\'' | '(' | ')' | '{' | '}' | '?' | '*' | '+' | '|' | '/' | '\\'
+                )
         }
         rest = remainder;
     }
@@ -222,7 +299,7 @@ fn find_repeat_open(source: &str) -> Option<usize> {
         } else if ch == '/' && chars.peek().map_or(false, |(_, next)| *next == '/') {
             chars.next();
             comment = true;
-        } else if ch == '{' {
+        } else if matches!(ch, '{' | '*' | '+') {
             return Some(index);
         }
     }
@@ -236,9 +313,10 @@ fn parse_bound(value: &str, kind: &str) -> Result<usize, String> {
         .map_err(|_| format!("malformed bounded repetition: invalid {kind} `{value}`"))
 }
 
-// Scan backward from `{` to find the preceding parenthesized group, quoted
-// token, or identifier to duplicate. This is a preprocessing step, not a
-// general parser for either Ungrammar or Rhai expressions.
+// Scan backward from a repeat operator to find the preceding parenthesized
+// group, quoted token, or identifier to repeat. Keep an adjacent label with a
+// quoted token so captures remain attached to each occurrence. This is a
+// preprocessing step, not a general parser for Ungrammar or Rhai expressions.
 fn find_repeat_unit_start(prefix: &str, rest: &str, open: usize) -> usize {
     let before = prefix;
     let mut chars = before.char_indices().rev();
@@ -268,6 +346,19 @@ fn find_repeat_unit_start(prefix: &str, rest: &str, open: usize) -> usize {
                 start = open_quote;
             } else {
                 start = index;
+            }
+            let label_prefix = before[..start].trim_end();
+            if label_prefix.ends_with(':') {
+                let label_end = label_prefix.len() - 1;
+                let label_start = label_prefix[..label_end]
+                    .char_indices()
+                    .rev()
+                    .take_while(|(_, ch)| ch.is_ascii_alphanumeric() || *ch == '_')
+                    .map(|(index, _)| index)
+                    .last();
+                if let Some(label_start) = label_start {
+                    start = label_start;
+                }
             }
             break;
         }
@@ -411,8 +502,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unbounded_repetition_and_unknown_marker() {
-        let error = generate("Query = 'find' '$expr$'*").unwrap_err();
+    fn rejects_nullable_unbounded_repetition_and_unknown_marker() {
+        let error = generate("Query = 'find' ('a'?)*").unwrap_err();
         assert!(error.contains("unbounded"));
 
         let error = generate("Query = 'find' '$float$'").unwrap_err();
@@ -460,7 +551,7 @@ mod tests {
 
         let error = generate("Query = 'find' ('$float$'){1,2}").unwrap_err();
         assert!(error.contains("unsupported Rhai marker"), "{error}");
-        let error = generate("Query = 'find' ('a'*){1,2}").unwrap_err();
+        let error = generate("Query = 'find' (('a'?)* ){1,2}").unwrap_err();
         assert!(error.contains("unbounded"), "{error}");
     }
 
@@ -479,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn graph_size_tracks_repetition_bound_not_path_count() {
+    fn repeated_bodies_are_shared_independently_of_the_bound() {
         let generate = |n| {
             let source = format!("Query = 'find' ('a' | 'b'){{1,{n}}}");
             let (normalized, repetitions) = expand_bounded_repetitions(&source).unwrap();
@@ -489,16 +580,39 @@ mod tests {
         };
         let small = generate(13);
         let large = generate(64);
-        // Most of this is the fixed embedded runtime; the difference below
-        // is what scales with the repetition bound.
-        assert!(large.len() < 40_000, "{}", large.len());
-        assert!(large.len() - small.len() < 12_000);
+        let tokens = |source: &str| {
+            source
+                .lines()
+                .filter(|line| line.starts_with("Token {"))
+                .count()
+        };
+        assert_eq!(tokens(&small), 3);
+        assert_eq!(tokens(&large), 3);
+        assert_eq!(
+            large
+                .lines()
+                .filter(|line| line.starts_with("RepeatStart {"))
+                .count(),
+            1
+        );
+        // Only choice names and bound digits grow, not copies of the body.
+        assert!(large.len() - small.len() < 1_000);
+    }
+
+    #[test]
+    fn fixed_sequences_omit_graph_parsing_support() {
+        let source = generate("Query = 'find' group:('(' value:'$expr$' ')')")
+            .unwrap()
+            .source;
+        assert!(!source.contains("struct Cursor"));
+        assert!(!source.contains("const GRAPH:"));
+        assert!(source.len() < 16_000, "{}", source.len());
     }
 
     #[test]
     fn graph_and_lookahead_limits_report_errors() {
         let error = generate("Query = 'find' (('a'{64}){64}){64}").unwrap_err();
-        assert!(error.contains("node syntax graph limit"), "{error}");
+        assert!(error.contains("lookahead analysis limit"), "{error}");
         let error = generate("Query = 'find' ('a' | 'b'){0,20} 'a' ('a' | 'b'){20}").unwrap_err();
         assert!(error.contains("lookahead analysis limit"), "{error}");
     }
@@ -510,7 +624,7 @@ mod tests {
 
         for bounds in [format!("{}", usize::MAX), format!("0,{}", usize::MAX)] {
             let error = generate(&format!("Query = 'find' 'a'{{{bounds}}}")).unwrap_err();
-            assert!(error.contains("node syntax graph limit"), "{error}");
+            assert!(error.contains("lookahead analysis limit"), "{error}");
         }
 
         let error = generate("Query = 'find' 'a'{16385}").unwrap_err();
@@ -525,12 +639,100 @@ mod tests {
             .parse()
             .unwrap();
         let repetitions = [
-            ("Outer".into(), (usize::MAX, usize::MAX)),
-            ("Inner".into(), (0, 0)),
+            (
+                "Outer".into(),
+                RepeatSpec {
+                    min: usize::MAX,
+                    max: Some(usize::MAX),
+                    separator: None,
+                },
+            ),
+            (
+                "Inner".into(),
+                RepeatSpec {
+                    min: 0,
+                    max: Some(0),
+                    separator: None,
+                },
+            ),
         ]
         .into_iter()
         .collect();
         graph::Graph::compile(&grammar, &repetitions).unwrap();
+    }
+
+    #[test]
+    fn unquoted_separator_sugar_requires_adjacency_and_keeps_quoted_terminals() {
+        let (normalized, repetitions) =
+            expand_bounded_repetitions("Query = 'find' item:'$ident$',*").unwrap();
+        assert_eq!(
+            repetitions.values().next().unwrap().separator.as_deref(),
+            Some(",")
+        );
+        assert!(normalized.contains("= item:'$ident$'"));
+
+        let (normalized, repetitions) =
+            expand_bounded_repetitions("Query = 'find' item:'$ident$'.+").unwrap();
+        assert_eq!(
+            repetitions.values().next().unwrap().separator.as_deref(),
+            Some(".")
+        );
+        assert!(normalized.contains("= item:'$ident$'"));
+
+        let error = expand_bounded_repetitions("Query = 'find' item:'$ident$'::+").unwrap_err();
+        assert!(error.contains("one punctuation character"), "{error}");
+
+        let (_, repetitions) = expand_bounded_repetitions("Query = 'find' 'item' ','*").unwrap();
+        assert_eq!(repetitions.values().next().unwrap().separator, None);
+
+        for source in [
+            "Query = 'find' item:'$ident$' ,*",
+            "Query = 'find' item:'$ident$', *",
+            "Query = 'find' item:'$ident$'. +",
+        ] {
+            let (_, repetitions) = expand_bounded_repetitions(source).unwrap();
+            assert_eq!(
+                repetitions.values().next().unwrap().separator,
+                None,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn unbounded_repetitions_validate_cycles_without_expansion() {
+        for source in [
+            "Query = 'find' 'a'* 'done'",
+            "Query = 'find' 'a'+ 'done'",
+            "Query = 'find' 'a'{2,} 'done'",
+            "Query = 'find' ('begin' 'a'+ 'end')+ 'done'",
+            "Query = 'find' 'a'* 'a' 'done'",
+        ] {
+            assert!(generate(source).is_ok(), "{source}");
+        }
+        for source in [
+            "Query = 'find' ('a'?)*",
+            "Query = 'find' ('a'*)+",
+            "Query = 'find' ('a'{0,3}){1,}",
+            "Query = 'find' Empty*\nEmpty = 'a'?",
+        ] {
+            let error = generate(source).unwrap_err();
+            assert!(
+                error.contains("unbounded repetition body can match empty input"),
+                "{source}: {error}"
+            );
+        }
+        for source in [
+            "Query = 'find' 'a'* 'a'* 'done'",
+            "Query = 'find' 'a'+ | 'find' 'a'+",
+            "Query = 'find' ('a'+){2} 'done'",
+        ] {
+            let error = generate(source).unwrap_err();
+            assert!(error.contains("duplicate pattern"), "{source}: {error}");
+        }
+        for source in ["Query = 'find' 'a'{,3}", "Query = 'find' 'a'{}"] {
+            assert!(generate(source).is_err(), "{source}");
+        }
     }
 
     #[test]
@@ -578,6 +780,7 @@ mod tests {
             ("URL", "url"),
             ("HTTP2Server", "http2_server"),
             ("user_read", "user_read"),
+            ("@", "symbol_rule"),
         ] {
             assert_eq!(rust_identifier(input), expected);
         }
@@ -599,14 +802,30 @@ mod tests {
             error.contains("same Rust identifier `user_read`"),
             "{error}"
         );
-        let error = generate(
+        let collision = generate(
             "ReadCommand = 'other'\nUserRead = 'readCommand' 'user'\nHTTPServer = 'readCommand' 'http'",
         )
-        .unwrap_err();
-        assert!(
-            error.contains("conflicts with generated registration name `read_command`"),
-            "{error}"
-        );
+        .unwrap();
+        assert!(collision.source.contains("pub fn register_read_command<"));
+        assert!(collision
+            .source
+            .contains("pub fn register_read_command_keyword<"));
+
+        let collision = generate("Rule = 'rule'\nRuleA = '@' 'a'\nRuleB = '@' 'b'").unwrap();
+        assert!(collision.source.contains("pub fn register_rule<"));
+        assert!(collision.source.contains("pub fn register_symbol_rule<"));
+
+        let collision = generate(
+            "SymbolRule = 'named'\n\
+             SymbolRuleKeyword = 'named_keyword'\n\
+             RuleA = '@' 'a'\n\
+             RuleB = '@' 'b'",
+        )
+        .unwrap();
+        assert!(collision.source.contains("pub fn register_symbol_rule<"));
+        assert!(collision
+            .source
+            .contains("pub fn register_symbol_rule_keyword_2<"));
     }
 
     #[test]

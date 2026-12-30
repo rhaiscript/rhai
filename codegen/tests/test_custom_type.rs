@@ -4,7 +4,9 @@ use rhai::{CustomType, Engine, TypeBuilder, INT};
 
 #[derive(Clone, CustomType)]
 pub struct Bar(
-    #[rhai_type(skip)] rhai::FLOAT,
+    #[allow(dead_code)]
+    #[rhai_type(skip)]
+    rhai::FLOAT,
     INT,
     #[rhai_type(name = "boo", readonly)] String,
     Vec<INT>,

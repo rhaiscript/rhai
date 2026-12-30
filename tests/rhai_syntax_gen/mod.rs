@@ -9,6 +9,19 @@ extern crate rhai as renamed_rhai;
 #[allow(dead_code)]
 mod generated {
     include!("rhai-syntax-gen-example.generated");
+
+    pub fn register_test_records(engine: &mut rhai::Engine, records: &str) {
+        let records = engine.get_interned_string(records);
+        engine.register_custom_syntax_with_state_raw(
+            "test_records",
+            move |_, _, state| {
+                *state = records.clone().into();
+                Ok(None)
+            },
+            false,
+            |context, inputs, state| eval_syntax(context, inputs, state, |_, _, _| Ok(rhai::Dynamic::UNIT)),
+        );
+    }
 }
 
 #[allow(dead_code)]
@@ -64,9 +77,39 @@ fn cli_generates_deterministic_rust_and_accepts_check_mode() {
 }
 
 #[test]
+fn generated_code_omits_unused_raw_parser_and_allows_large_combined_registration() {
+    let grammar = temp_path("large-combined.ungram");
+    let source = (b'A'..=b'H')
+        .map(|name| format!("Rule{} = '@' '{}'\n", name as char, (name as char).to_ascii_lowercase()))
+        .collect::<String>();
+    std::fs::write(&grammar, source).unwrap();
+
+    let result = run(&["--grammar", grammar.to_str().unwrap()]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let generated = String::from_utf8(result.stdout).unwrap();
+    assert!(generated.contains("#[allow(clippy::too_many_arguments)]\npub fn register_symbol_rule"));
+    assert!(generated.contains("#[allow(clippy::too_many_arguments)]"));
+    assert!(!generated.contains("#[allow(non_snake_case)]"));
+    assert!(generated.contains("pub fn register_symbol_rule"));
+    assert!(!generated.contains("struct RawProgress"));
+    assert!(!generated.contains("fn syntax_raw_parser"));
+    assert!(!generated.contains("fn advance("));
+
+    std::fs::write(&grammar, "Raw = 'raw' '$raw$'\n").unwrap();
+    let result = run(&["--grammar", grammar.to_str().unwrap()]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let generated = String::from_utf8(result.stdout).unwrap();
+    assert!(generated.contains("fn syntax_raw_parser"));
+    assert!(!generated.contains("fn syntax_parser"));
+    assert!(!generated.contains("fn select("));
+
+    remove(&grammar);
+}
+
+#[test]
 fn cli_rejects_malformed_and_unsupported_grammars() {
     let malformed = temp_path("malformed.ungram");
-    std::fs::write(&malformed, "Query = 'find' '$expr$'*").unwrap();
+    std::fs::write(&malformed, "Query = 'find' ('a'?)*").unwrap();
     let output = run(&["--grammar", malformed.to_str().unwrap()]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("unbounded"));
@@ -81,14 +124,14 @@ fn cli_rejects_malformed_and_unsupported_grammars() {
 }
 
 #[test]
-fn cli_reports_graph_limit_without_writing_output() {
+fn cli_reports_analysis_limit_without_writing_output() {
     let grammar = temp_path("expansion-limit.ungram");
     let output = temp_path("expansion-limit.generated");
     std::fs::write(&grammar, "Query = 'find' (('a'{64}){64}){64}\n").unwrap();
     remove(&output);
     let result = run(&["--grammar", grammar.to_str().unwrap(), "--output", output.to_str().unwrap()]);
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("node syntax graph limit"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("lookahead analysis limit"));
     assert!(!output.exists());
     remove(&grammar);
 }
@@ -153,7 +196,7 @@ fn renamed_crate_generated_code_and_stub_compile_and_regenerate() {
     let grammar = temp_path("renamed.ungram");
     let output = temp_path("renamed.generated");
     let callbacks = temp_path("renamed.callbacks");
-    std::fs::write(&grammar, "Alias = 'alias_test' value:'$expr$' ('then' | 'else')\n").unwrap();
+    std::fs::write(&grammar, "Alias = 'alias_test' value:'$expr$' 'then'\n").unwrap();
     let args = [
         "--grammar",
         grammar.to_str().unwrap(),
@@ -200,6 +243,7 @@ fn cli_rejects_invalid_rhai_crate_identifier() {
 fn expanded_fixture_regenerates_without_changes() {
     let grammar = Path::new("tests").join("rhai_syntax_gen").join("rhai-syntax-gen-example.ungram");
     let output = Path::new("tests").join("rhai_syntax_gen").join("rhai-syntax-gen-example.generated");
+    assert!(!include_str!("rhai-syntax-gen-example.generated").contains(".map_or("));
     let result = run(&["--grammar", grammar.to_str().unwrap(), "--output", output.to_str().unwrap(), "--check"]);
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
 }
@@ -422,14 +466,14 @@ fn large_repetition_preserves_each_selected_branch_and_input() {
     let mut engine = Engine::new();
     generated::register_graph_stress(&mut engine, |context, captures| {
         let (repeat, branches) = captures.branches.split_first().unwrap();
-        assert_eq!(repeat.choice, format!("alt_{}", captures.captures.len() - 1));
+        assert_eq!(repeat.choice, Some(captures.captures.len() - 1));
         assert_eq!(branches.len(), captures.captures.len());
         let mut total = 0;
         for (capture, branch) in captures.captures.iter().zip(branches) {
             let Expression(input) = &capture.value else { panic!("expected expression") };
             match (branch.choice, capture.name) {
-                ("alt_0", "item") => assert_eq!(input.get_string_value(), Some("name")),
-                ("alt_1", "value") => total += context.eval_expression_tree(input)?.as_int().unwrap(),
+                (Some(0), "item") => assert_eq!(input.get_string_value(), Some("name")),
+                (Some(1), "value") => total += context.eval_expression_tree(input)?.as_int().unwrap(),
                 choice => panic!("unexpected capture {choice:?}"),
             }
         }
@@ -461,7 +505,7 @@ fn graph_reconstructs_nested_groups_and_keyword_captures() {
         assert_eq!(names, ["name", "inner", "name", "inner", "outer", "name", "inner", "outer"]);
         let Group(group) = &captures.captures[4].value else { panic!("expected group") };
         assert!(matches!(group, [Literal("begin"), Literal("entry"), Expression(a), Literal("entry"), Expression(b), Literal("done")] if a.get_string_value() == Some("a") && b.get_string_value() == Some("b")));
-        assert_eq!(captures.branches.iter().map(|branch| branch.choice).collect::<Vec<_>>(), ["alt_1", "alt_1", "alt_0"]);
+        assert_eq!(captures.branches.iter().map(|branch| branch.choice).collect::<Vec<_>>(), [Some(1), Some(1), Some(0)]);
         Ok(rhai::Dynamic::UNIT)
     })
     .unwrap();
@@ -481,6 +525,137 @@ fn graph_reconstructs_nested_groups_and_keyword_captures() {
 }
 
 #[test]
+fn repetition_counters_defer_a_shared_suffix_and_preserve_fixed_groups() {
+    use generated::SyntaxCaptureValue::{Expression, Group, Literal};
+    let mut engine = rhai::Engine::new();
+    generated::register_counter_suffix(&mut engine, |_, captures| Ok(rhai::Dynamic::from_int(captures.branch.unwrap().choice.unwrap() as rhai::INT))).unwrap();
+    for count in 1..=4 {
+        let source = format!("counter_suffix{} x done", " x".repeat(count));
+        assert_eq!(engine.eval::<rhai::INT>(&source).unwrap(), (count - 1) as rhai::INT);
+    }
+    for source in ["counter_suffix x done", "counter_suffix x x x x x x done"] {
+        assert!(engine.compile(source).is_err(), "{source}");
+    }
+    generated::register_fixed_repeat(&mut engine, |_, captures| {
+        assert_eq!(captures.captures.iter().map(|capture| capture.name).collect::<Vec<_>>(), ["item", "item", "group"]);
+        let Group(group) = captures.captures[2].value else { panic!("expected group") };
+        assert!(matches!(group, [Literal("x"), Expression(a), Literal("x"), Expression(b)] if a.get_string_value() == Some("a") && b.get_string_value() == Some("b")));
+        Ok(rhai::Dynamic::UNIT)
+    })
+    .unwrap();
+    engine.run("fixed_repeat x a x b").unwrap();
+    assert!(engine.compile("fixed_repeat x a").is_err());
+    assert!(engine.compile("fixed_repeat x a x b x c").is_err());
+}
+
+#[test]
+fn unbounded_repeats_preserve_numeric_choices_and_grain_captures() {
+    let mut engine = rhai::Engine::new();
+    generated::register_unbounded(&mut engine, |_, captures| {
+        let count = captures.captures.len();
+        assert_eq!(captures.branches[0].choice, Some(count - 1));
+        assert_eq!(captures.branches.len(), count + 1);
+        for (index, (capture, branch)) in captures.captures.iter().zip(&captures.branches[1..]).enumerate() {
+            assert_eq!(branch.choice, Some(index % 2));
+            assert_eq!(capture.name, if index % 2 == 0 { "item" } else { "value" });
+            assert!(matches!(capture.value, generated::SyntaxCaptureValue::Expression(_)));
+        }
+        Ok(rhai::Dynamic::from_int(count as rhai::INT))
+    })
+    .unwrap();
+    assert!(engine.compile("unbounded done").is_err());
+    for count in [1, 3, 129] {
+        let items = (0..count).map(|index| if index % 2 == 0 { " item name" } else { " item (42)" }).collect::<String>();
+        let ast = engine.compile(format!("unbounded{items} done")).unwrap();
+        for _ in 0..2 {
+            assert_eq!(engine.eval_ast::<rhai::INT>(&ast).unwrap(), count as rhai::INT);
+        }
+        let program = rhai::grain::Compiler::new().compile(&ast);
+        let bytes = program.write().unwrap();
+        let program = rhai::grain::Program::read(&bytes).unwrap();
+        assert_eq!(rhai::grain::Vm::new(&engine).eval_with_scope(&mut rhai::Scope::new(), &program).unwrap().as_int().unwrap(), count as rhai::INT);
+    }
+}
+
+#[test]
+fn unbounded_counts_handle_zero_minima_suffixes_and_nesting() {
+    let mut engine = rhai::Engine::new();
+    let zero = |_: &mut rhai::EvalContext, captures: generated::SyntaxCaptures<'_>| Ok(rhai::Dynamic::from_int(captures.branch.unwrap().choice.map_or(0, |index| index + 1) as rhai::INT));
+    generated::register_unbounded_zero(&mut engine, zero).unwrap();
+    generated::register_unbounded_suffix(&mut engine, zero).unwrap();
+    for count in [0, 1, 4] {
+        assert_eq!(engine.eval::<rhai::INT>(&format!("unbounded_zero{} done", " step".repeat(count))).unwrap(), count as rhai::INT);
+        assert_eq!(engine.eval::<rhai::INT>(&format!("unbounded_suffix{} x done", " x".repeat(count))).unwrap(), count as rhai::INT);
+    }
+    generated::register_unbounded_min(&mut engine, |_, captures| Ok(rhai::Dynamic::from_int(captures.branch.unwrap().choice.unwrap() as rhai::INT))).unwrap();
+    assert!(engine.compile("unbounded_min step done").is_err());
+    for count in [2, 4] {
+        assert_eq!(engine.eval::<rhai::INT>(&format!("unbounded_min{} done", " step".repeat(count))).unwrap(), (count - 2) as rhai::INT);
+    }
+    generated::register_unbounded_nested(&mut engine, |_, captures| {
+        assert_eq!(captures.branches.iter().map(|branch| branch.choice).collect::<Vec<_>>(), [Some(1), Some(1), Some(0)]);
+        assert_eq!(captures.captures.len(), 3);
+        Ok(rhai::Dynamic::UNIT)
+    })
+    .unwrap();
+    engine.run("unbounded_nested begin entry a entry b end begin entry c end done").unwrap();
+}
+
+#[test]
+fn punctuation_separators_repeat_without_trailing_separator() {
+    let mut engine = rhai::Engine::new();
+    generated::register_comma_separated(&mut engine, |_, captures| {
+        assert!(captures
+            .captures
+            .iter()
+            .all(|capture| capture.name == "item" && matches!(capture.value, generated::SyntaxCaptureValue::Expression(_))));
+        Ok(rhai::Dynamic::from_int(captures.captures.len() as rhai::INT))
+    })
+    .unwrap();
+    generated::register_dot_separated(&mut engine, |_, captures| {
+        assert!(captures
+            .captures
+            .iter()
+            .all(|capture| capture.name == "item" && matches!(capture.value, generated::SyntaxCaptureValue::Expression(_))));
+        Ok(rhai::Dynamic::from_int(captures.captures.len() as rhai::INT))
+    })
+    .unwrap();
+
+    assert_eq!(engine.eval::<rhai::INT>("comma_separated []").unwrap(), 0);
+    assert_eq!(engine.eval::<rhai::INT>("comma_separated [a,b,c]").unwrap(), 3);
+    assert!(engine.compile("comma_separated [a,]").is_err());
+    assert!(engine.compile("dot_separated []").is_err());
+    assert_eq!(engine.eval::<rhai::INT>("dot_separated [a.a.a]").unwrap(), 3);
+    assert!(engine.compile("dot_separated [a.]").is_err());
+}
+
+#[test]
+fn malformed_capture_records_return_errors_without_unbounded_allocation() {
+    let mut engine = rhai::Engine::new();
+    for records in [format!("syntax 0 0 {} 0 0\n", usize::MAX), "syntax 0 0 1 1 0\nraw 1:β\nspan text 0 1\n".into(), "syntax 0 0 0 1 0\nspan name 0 1\n".into()] {
+        generated::register_test_records(&mut engine, &records);
+        let error = engine.run("test_records").unwrap_err();
+        assert!(error.to_string().contains("invalid custom syntax capture records"), "{error}");
+    }
+}
+
+#[test]
+#[ignore = "manual prefix replay timing"]
+fn prefix_replay_timing() {
+    let mut engine = rhai::Engine::new();
+    generated::register_graph_stress(&mut engine, |_, _| Ok(rhai::Dynamic::UNIT)).unwrap();
+    for count in [4, 16, 32, 64, 96] {
+        let source = format!("graph_stress{} done", " item name".repeat(count));
+        engine.compile(&source).unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            engine.compile(&source).unwrap();
+        }
+        println!("{} segments: {:.0} us/compile", count * 2 + 2, start.elapsed().as_micros() as f64 / 20.0);
+    }
+}
+
+#[test]
 fn generated_alternatives_and_optional_clauses_parse() {
     let mut engine = rhai::Engine::new();
     generated::register_find(&mut engine, |_, captures| {
@@ -488,7 +663,7 @@ fn generated_alternatives_and_optional_clauses_parse() {
         assert_eq!(branch.label, "mode");
         let count = captures.captures.iter().filter(|capture| capture.name == "key").count();
         let filtered = captures.captures.iter().any(|capture| capture.name == "filter");
-        Ok(rhai::Dynamic::from_int((count * 10 + usize::from(filtered) * 2 + usize::from(branch.choice == "alt_1")) as rhai::INT))
+        Ok(rhai::Dynamic::from_int((count * 10 + usize::from(filtered) * 2 + usize::from(branch.choice == Some(1))) as rhai::INT))
     })
     .unwrap();
 
@@ -510,8 +685,8 @@ fn disjoint_marker_branches_use_lookahead() {
     let mut engine = rhai::Engine::new();
     generated::register_choose(&mut engine, |_, captures| {
         Ok(rhai::Dynamic::from_int(match captures.branch.unwrap().choice {
-            "alt_0" => 1,
-            "alt_1" => 2,
+            Some(0) => 1,
+            Some(1) => 2,
             _ => panic!("unexpected branch"),
         }))
     })
@@ -525,7 +700,7 @@ fn multiple_alternative_choices_are_preserved() {
     let mut engine = rhai::Engine::new();
     generated::register_multi(&mut engine, |_, captures| {
         let choices = captures.branches.iter().map(|branch| (branch.label, branch.choice)).collect::<Vec<_>>();
-        assert_eq!(choices, [("size", "alt_1"), ("length", "alt_0")]);
+        assert_eq!(choices, [("size", Some(1)), ("length", Some(0))]);
         Ok(rhai::Dynamic::UNIT)
     })
     .unwrap();
@@ -555,11 +730,11 @@ fn identifier_and_punctuation_branches_are_disjoint() {
 fn optional_literal_continuations_leave_postfix_access_to_rhai() {
     let mut engine = rhai::Engine::new();
     generated::register_repeat(&mut engine, |_, captures| {
-        let steps = captures.branches.iter().find(|branch| branch.choice.starts_with("alt_"));
-        let count = match steps.map(|branch| branch.choice) {
+        let steps = captures.branches.iter().find(|branch| branch.choice.is_some());
+        let count = match steps.and_then(|branch| branch.choice) {
             None => 0,
-            Some("alt_0") => 1,
-            Some("alt_1") => 2,
+            Some(0) => 1,
+            Some(1) => 2,
             _ => panic!("unexpected repetition"),
         };
         let mut result = rhai::Map::new();

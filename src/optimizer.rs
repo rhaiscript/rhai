@@ -892,11 +892,12 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
 
         // expr(func())
         Stmt::Expr(expr) if matches!(**expr, Expr::FnCall(..)) => {
-            state.set_dirty();
             match expr.take() {
                 Expr::FnCall(x, pos) => *stmt = Stmt::FnCall(x, pos),
                 _ => unreachable!(),
             }
+            // Optimize it now, since an `eval` stops constants propagation for the statements after it
+            optimize_stmt(stmt, state, preserve_result);
         }
 
         Stmt::Expr(expr) => optimize_expr(expr, state, false),
@@ -979,7 +980,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
     match expr {
         // {}
         Expr::Stmt(x) if x.is_empty() => { state.set_dirty(); *expr = Expr::Unit(x.position()) }
-        Expr::Stmt(x) if x.len() == 1 && matches!(x.statements()[0], Stmt::Expr(..)) => {
+        Expr::Stmt(x) if x.len() == 1 && matches!(x.statements()[0], Stmt::Expr(..)) && !x.statements()[0].is_block_dependent() => {
             state.set_dirty();
             match x.take_statements().remove(0) {
                 Stmt::Expr(mut e) => {
@@ -1017,9 +1018,9 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
                     None => m.1.get_mut(p.2.as_str()).map_or_else(|| Expr::Unit(*pos), |v| Expr::from_dynamic(mem::take(v), *pos)),
                 };
             }
-            // module::var.rhs - never a constant defined in the script (except `global`)
+            // module::var.rhs - never folded, not even for `global`
             #[cfg(not(feature = "no_module"))]
-            (Expr::Variable(v, ..), rhs) if !v.2.is_empty() && v.2.root() != crate::engine::KEYWORD_GLOBAL => optimize_expr(rhs, state, true),
+            (Expr::Variable(v, ..), rhs) if !v.2.is_empty() => optimize_expr(rhs, state, true),
             // var.property where var is a constant map
             (Expr::Variable(v, _, pos) , Expr::Property(p, ..))  if state.propagate_constants && state.find_literal_constant(&v.1).map_or(false,Dynamic::is_map) => {
                 let v = state.find_literal_constant(&v.1).unwrap().as_map_ref().unwrap().get(p.2.as_str()).cloned().unwrap_or(Dynamic::UNIT);
@@ -1128,9 +1129,9 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
                 state.set_dirty();
                 *expr = Expr::CharConstant(s.chars().rev().nth(usize::try_from(i.unsigned_abs()).unwrap() - 1).unwrap(), *pos);
             }
-            // module::var[rhs] - never a constant defined in the script (except `global`)
+            // module::var[rhs] - never folded, not even for `global`
             #[cfg(not(feature = "no_module"))]
-            (Expr::Variable(v, ..), rhs) if !v.2.is_empty() && v.2.root() != crate::engine::KEYWORD_GLOBAL => optimize_expr(rhs, state, true),
+            (Expr::Variable(v, ..), rhs) if !v.2.is_empty() => optimize_expr(rhs, state, true),
             // var[property] where var is a constant map variable
             #[cfg(not(feature = "no_object"))]
             (Expr::Variable(v, _, pos) , Expr::StringConstant(s, ..))  if state.propagate_constants && state.find_literal_constant(&v.1).map_or(false, Dynamic::is_map) => {
@@ -1235,7 +1236,8 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
                     Expr::BoolConstant(true, ..) => { state.set_dirty(); x.remove(n); }
                     // false && rhs -> false
                     Expr::BoolConstant(false, pos) => {
-                        if x.iter().take(n).all(Expr::is_pure) {
+                        // Operands before it must still be checked to be `bool`.
+                        if n == 0 {
                             is_false = Some(pos);
                             state.set_dirty();
                         }
@@ -1255,7 +1257,8 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             } else if x.is_empty() {
                 state.set_dirty();
                 *expr = Expr::BoolConstant(true, start_pos);
-            } else if x.len() == 1 {
+            } else if x.len() == 1 && matches!(x[0], Expr::BoolConstant(..) | Expr::And(..) | Expr::Or(..)) {
+                // Other operands stay wrapped, as their value must still be checked to be `bool`.
                 state.set_dirty();
                 *expr = x[0].take();
             }
@@ -1271,7 +1274,8 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
                     Expr::BoolConstant(false, ..) => { state.set_dirty(); x.remove(n); }
                     // true || rhs -> true
                     Expr::BoolConstant(true, pos) => {
-                        if x.iter().take(n).all(Expr::is_pure) {
+                        // Operands before it must still be checked to be `bool`.
+                        if n == 0 {
                             is_true = Some(pos);
                             state.set_dirty();
                         }
@@ -1291,7 +1295,8 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             } else if x.is_empty() {
                 state.set_dirty();
                 *expr = Expr::BoolConstant(false, start_pos);
-            } else if x.len() == 1 {
+            } else if x.len() == 1 && matches!(x[0], Expr::BoolConstant(..) | Expr::And(..) | Expr::Or(..)) {
+                // Other operands stay wrapped, as their value must still be checked to be `bool`.
                 state.set_dirty();
                 *expr = x[0].take();
             }

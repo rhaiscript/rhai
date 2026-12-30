@@ -7,7 +7,39 @@ use serde::de::{Error, IntoDeserializer, Visitor};
 use serde::{Deserialize, Deserializer};
 #[cfg(feature = "no_std")]
 use std::prelude::v1::*;
-use std::{any::type_name, fmt};
+use std::{
+    any::{type_name, TypeId},
+    fmt,
+    marker::PhantomData,
+    mem,
+};
+
+/// Get the [`TypeId`] of a type that may not be `'static`, disregarding lifetimes.
+///
+/// Unlike [`type_name`], which is not unique, this can be relied upon to identify a type.
+fn non_static_type_id<T>() -> TypeId {
+    trait NonStaticAny {
+        fn get_type_id(&self) -> TypeId
+        where
+            Self: 'static;
+    }
+    impl<T> NonStaticAny for PhantomData<T> {
+        #[inline(always)]
+        fn get_type_id(&self) -> TypeId
+        where
+            Self: 'static,
+        {
+            TypeId::of::<T>()
+        }
+    }
+
+    let phantom = PhantomData::<T>;
+    // SAFETY: Only the lifetime bound of the trait object is changed. The method called does not
+    // access any data of type `T`, and a `TypeId` does not depend on lifetimes.
+    let any =
+        unsafe { mem::transmute::<&dyn NonStaticAny, &(dyn NonStaticAny + 'static)>(&phantom) };
+    any.get_type_id()
+}
 
 /// Deserializer for [`Dynamic`][crate::Dynamic].
 pub struct DynamicDeserializer<'de>(&'de Dynamic);
@@ -122,8 +154,9 @@ impl<'de> Deserializer<'de> for DynamicDeserializer<'de> {
     type Error = RhaiError;
 
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> RhaiResultOf<V::Value> {
-        if type_name::<V::Value>() == type_name::<Dynamic>() {
-            return Ok(reify! { self.0.clone() => !!! V::Value });
+        if non_static_type_id::<V::Value>() == TypeId::of::<Dynamic>() {
+            // SAFETY: `V::Value` is `Dynamic`, which has no lifetime parameters.
+            return Ok(unsafe { mem::transmute_copy(&mem::ManuallyDrop::new(self.0.clone())) });
         }
 
         match self.0 .0 {
@@ -510,7 +543,7 @@ impl<'de> Deserializer<'de> for DynamicDeserializer<'de> {
 
     #[inline(always)]
     fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> RhaiResultOf<V::Value> {
-        self.deserialize_any(visitor)
+        visitor.visit_unit()
     }
 }
 
@@ -640,5 +673,31 @@ impl<'de> serde::de::VariantAccess<'de> for EnumDeserializer<'de> {
         visitor: V,
     ) -> RhaiResultOf<V::Value> {
         self.content.deserialize_struct("", fields, visitor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_non_static_type_id() {
+        fn check<'a>(_: &'a str) {
+            assert!(non_static_type_id::<&'a str>() == TypeId::of::<&'static str>());
+            assert!(non_static_type_id::<&'a str>() != TypeId::of::<Dynamic>());
+        }
+        check(&String::from("hello"));
+        assert!(non_static_type_id::<Dynamic>() == TypeId::of::<Dynamic>());
+        assert!(non_static_type_id::<Option<Dynamic>>() != TypeId::of::<Dynamic>());
+    }
+
+    #[test]
+    fn test_custom_type_to_dynamic() {
+        #[derive(Clone, Debug, PartialEq)]
+        struct Custom(Vec<i32>);
+
+        let value = Dynamic::from(Custom(vec![1, 2, 3]));
+        let result = from_dynamic::<Dynamic>(&value).unwrap();
+        assert_eq!(result.cast::<Custom>(), value.cast::<Custom>());
     }
 }

@@ -352,6 +352,10 @@ struct Lowering {
     /// throws the whole lowering away and starts again as one fragment — so
     /// instructions emitted after it are discarded rather than run.
     defeated: bool,
+    /// The scope depth a `return` goes back to, which is where the current
+    /// top-level statement started. `None` in a function body, whose scope is
+    /// discarded whole.
+    return_depth: Option<usize>,
 }
 
 impl Lowering {
@@ -373,6 +377,7 @@ impl Lowering {
             if keeps_scope {
                 self.emit(Op::Checkpoint);
             }
+            self.return_depth = keeps_scope.then(|| self.slots.depth());
             match self.statement(stmt) {
                 Lowered::Defeated => return false,
                 // A statement's value is only the program's value if it is the
@@ -385,6 +390,7 @@ impl Lowering {
         if keeps_scope {
             self.emit(Op::Checkpoint);
         }
+        self.return_depth = keeps_scope.then(|| self.slots.depth());
         match self.statement(last) {
             Lowered::Defeated => return false,
             // [`Op::Return`] takes the frame's value off the stack, so the unit
@@ -1029,6 +1035,23 @@ impl Lowering {
                     let slot = self.slots.depth() - index.get();
                     let slot =
                         u16::try_from(slot).expect("slot index is within the compiler's range");
+                    if is_const && self.level == 0 {
+                        // Declare the constant again to update the global module,
+                        // then move its value from the new entry into the reused one.
+                        //
+                        // This is a temporary fix. The next breaking version should
+                        // fix this properly.
+                        let name = self.push_name(ident.name.clone());
+                        self.emit(Op::DeclareLocal {
+                            name,
+                            is_const,
+                            is_global: true,
+                        });
+                        let depth =
+                            u16::try_from(self.slots.depth()).expect("slot count is bounded");
+                        self.emit(Op::LoadLocal(depth));
+                        self.emit(Op::UnwindTo(depth));
+                    }
                     self.emit(Op::StoreLocal { slot, is_const });
                     slot
                 } else {
@@ -1599,6 +1622,12 @@ impl Lowering {
                     Some(expr) => self.expression(expr),
                     None => self.emit(Op::Unit),
                 }
+                // Drop what the enclosing blocks declared, as leaving them
+                // normally would, or it stays behind in the caller's scope.
+                if let Some(depth) = self.return_depth.filter(|&d| d < self.slots.depth()) {
+                    let depth = u16::try_from(depth).expect("slot count is bounded");
+                    self.emit(Op::UnwindTo(depth));
+                }
                 self.emit(Op::Return);
                 Lowered::Empty
             }
@@ -1956,9 +1985,21 @@ impl Lowering {
             return;
         }
 
+        // Rhai answers these itself, at these arities, and only reads the arguments.
+        // The VM does the same in [`Op::Call`], where every argument is on the stack.
+        // [`Op::CallRef`] always goes to dispatch, which cannot see the scope or the
+        // lowered functions.
+        let (receiver, pos) = match (call.name.as_str(), argc) {
+            // Reported against the argument, like the ones in `fn_ptr_call`.
+            (crate::engine::KEYWORD_IS_DEF_VAR, 1) => (None, call.args[0].position()),
+            #[cfg(not(feature = "no_function"))]
+            (crate::engine::KEYWORD_IS_DEF_FN, 2 | 3) => (None, pos),
+            _ => (self.receiver(call), pos),
+        };
+
         // `f(x, ..)` is `x.f(..)`, so the variable is read after the other
         // arguments and by reference. See [`Op::CallRef`].
-        if let Some(receiver) = self.receiver(call) {
+        if let Some(receiver) = receiver {
             // `this` goes on *first*, unlike either of the others. Rhai's two
             // arms disagree about when it is read: the by-reference one takes a
             // pointer after the arguments, but the fallback a shared or unbound

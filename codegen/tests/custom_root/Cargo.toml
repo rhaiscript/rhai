@@ -3,6 +3,11 @@ name = "custom_root"
 version = "0.1.0"
 edition = "2018"
 resolver = "2"
+description = "Integration tests for Rhai's custom crate-root support"
+repository = "https://github.com/rhaiscript/Rhai"
+license = "MIT OR Apache-2.0"
+keywords = ["rhai", "proc-macro", "tests"]
+categories = ["development-tools"]
 
 [dev-dependencies]
 oldrhai = { package = "rhai", path = "../../.." }

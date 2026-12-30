@@ -44,9 +44,7 @@ mod string_functions {
             return;
         }
 
-        let mut buf = <ImmutableString as AsRef<SmartString>>::as_ref(string).clone();
-        buf.push_str(&s);
-        *string = buf.into();
+        string.make_mut().push_str(&s);
     }
     #[rhai_fn(name = "+", pure)]
     pub fn add_prepend(
@@ -139,9 +137,7 @@ mod string_functions {
                 return;
             }
 
-            let mut s = <ImmutableString as AsRef<SmartString>>::as_ref(string).clone();
-            s.push_str(&String::from_utf8_lossy(&utf8));
-            *string = s.into();
+            string.make_mut().push_str(&String::from_utf8_lossy(&utf8));
         }
         #[rhai_fn(name = "+")]
         pub fn add_prepend(utf8: Blob, string: &str) -> ImmutableString {
