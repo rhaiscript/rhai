@@ -125,10 +125,6 @@ impl Engine {
     #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
     fn unpack_pattern(
         &self,
-        global: &mut GlobalRuntimeState,
-        caches: &mut Caches,
-        scope: &mut Scope,
-        mut this_ptr: Option<&mut Dynamic>,
         pattern: &Pattern,
         value: Dynamic,
         values: &mut StaticVec<Dynamic>,
@@ -145,27 +141,17 @@ impl Engine {
                 let items = self.unpack_array(value, count, rest, *pos)?;
 
                 for (pattern, item) in patterns.iter().zip(items) {
-                    let this_ptr = this_ptr.as_deref_mut();
-                    self.unpack_pattern(global, caches, scope, this_ptr, pattern, item, values)?;
+                    self.unpack_pattern(pattern, item, values)?;
                 }
             }
             #[cfg(not(feature = "no_object"))]
-            Pattern::Map(patterns, rest, pos) => {
-                let items = self.unpack_map(
-                    global,
-                    caches,
-                    scope,
-                    this_ptr.as_deref_mut(),
-                    value,
-                    patterns.iter().map(|(name, ..)| name),
-                    rest.is_some(),
-                    *pos,
-                )?;
-                let patterns = patterns.iter().map(|(.., p)| p).chain(rest.as_deref());
+            Pattern::Map(properties, rest, pos) => {
+                let names = properties.iter().map(|p| (&p.name, p.optional));
+                let items = self.unpack_map(value, names, rest.is_some(), *pos)?;
+                let patterns = properties.iter().map(|p| &p.pattern).chain(rest.as_deref());
 
                 for (pattern, item) in patterns.zip(items) {
-                    let this_ptr = this_ptr.as_deref_mut();
-                    self.unpack_pattern(global, caches, scope, this_ptr, pattern, item, values)?;
+                    self.unpack_pattern(pattern, item, values)?;
                 }
             }
         }
@@ -557,10 +543,10 @@ impl Engine {
                 }
 
                 // Evaluate the value and take it apart before defining any variable
-                let value = self.eval_expr(global, caches, scope, this_ptr.as_deref_mut(), expr)?;
+                let value = self.eval_expr(global, caches, scope, this_ptr, expr)?;
 
                 let mut values = StaticVec::new_const();
-                self.unpack_pattern(global, caches, scope, this_ptr, pattern, value, &mut values)?;
+                self.unpack_pattern(pattern, value, &mut values)?;
 
                 for ((var_name, index), value) in variables.into_iter().zip(values) {
                     self.define_var(

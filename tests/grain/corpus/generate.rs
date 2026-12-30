@@ -299,21 +299,32 @@ impl Generator {
         let mut values = Vec::new();
 
         for i in 0..self.rng.below(4) {
+            let mut optional = "";
             let (pattern, value) = match self.rng.below(6) {
                 0 if depth < 2 => self.pattern(names, depth + 1),
-                1 => ("_".to_string(), self.expression()),
-                _ => (self.pattern_var(names), self.expression()),
+                kind => {
+                    if is_map && self.rng.chance(3) {
+                        optional = "?";
+                    }
+                    let pattern = if kind == 1 { "_".to_string() } else { self.pattern_var(names) };
+                    (pattern, self.expression())
+                }
             };
-            let key = if is_map { format!("k{i}: ") } else { String::new() };
-            patterns.push(format!("{key}{pattern}"));
-            values.push(format!("{key}{value}"));
+            let key = if is_map { format!("k{i}") } else { String::new() };
+            let colon = if is_map { ": " } else { "" };
+            patterns.push(format!("{key}{optional}{colon}{pattern}"));
+            // An optional property can be missing
+            if optional.is_empty() || self.rng.chance(2) {
+                values.push(format!("{key}{colon}{value}"));
+            }
         }
 
         // The rest can be anywhere in an array, but only at the end of a map
         if self.rng.chance(3) {
             let at = if is_map { values.len() } else { self.rng.below(values.len() + 1) };
-            let name = if is_map || self.rng.chance(2) { self.pattern_var(names) } else { String::new() };
-            patterns.insert(at, format!("...{name}"));
+            let name = if self.rng.chance(2) { self.pattern_var(names) } else { String::new() };
+            let pattern_at = if is_map { patterns.len() } else { at };
+            patterns.insert(pattern_at, format!("...{name}"));
 
             for i in 0..self.rng.below(3) {
                 let key = if is_map { format!("r{i}: ") } else { String::new() };
@@ -324,6 +335,9 @@ impl Generator {
         // Now and then, a value that does not match
         if self.rng.chance(12) {
             values.pop();
+        } else if self.rng.chance(12) {
+            let key = if is_map { "extra: " } else { "" };
+            values.push(format!("{key}{}", self.expression()));
         }
 
         let (patterns, values) = (patterns.join(", "), values.join(", "));

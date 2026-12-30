@@ -4733,28 +4733,21 @@ impl<'e> Vm<'e> {
                     let count = small(3)? as usize;
                     let keep_rest = tag == code::tag::UNPACK_MAP_REST;
 
-                    let first =
-                        self.stack.len().checked_sub(count).ok_or_else(|| {
-                            malformed("pattern with too few operands".to_string())
+                    let mut properties = StaticVec::<(ImmutableString, bool)>::new_const();
+                    for _ in 0..count {
+                        let optional = self.pop()?.as_bool().map_err(|actual| {
+                            malformed(format!("map key flag is a {actual}, not a bool"))
                         })?;
-                    let names = self
-                        .stack
-                        .drain(first..)
-                        .map(|name| {
-                            name.into_immutable_string().map_err(|actual| {
-                                malformed(format!("map key is a {actual}, not a string"))
-                            })
-                        })
-                        .collect::<RhaiResultOf<StaticVec<_>>>()?;
+                        let name = self.pop()?.into_immutable_string().map_err(|actual| {
+                            malformed(format!("map key is a {actual}, not a string"))
+                        })?;
+                        properties.push((name, optional));
+                    }
 
                     let (at, value) = self.take_under(depth)?;
                     let items = self.engine.unpack_map(
-                        &mut self.global,
-                        &mut self.caches,
-                        scope,
-                        None,
                         value,
-                        names.iter(),
+                        properties.into_iter().rev(),
                         keep_rest,
                         pos(),
                     )?;

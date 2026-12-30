@@ -3,9 +3,6 @@ use rhai::{Engine, EvalAltResult, ParseErrorType, Scope, INT};
 
 #[cfg(not(feature = "no_index"))]
 use rhai::Array;
-#[cfg(not(feature = "no_object"))]
-#[cfg(feature = "internals")]
-use rhai::Map;
 
 #[cfg(not(feature = "no_index"))]
 #[test]
@@ -174,16 +171,25 @@ fn test_destructuring_functions() {
 #[cfg(not(feature = "no_object"))]
 #[test]
 fn test_destructuring_map() {
-    let mut engine = Engine::new();
+    let engine = Engine::new();
 
     for (script, expected) in [
-        ("let #{x, y} = #{x: 1, y: 2, z: 3}; x * 10 + y", 12),
-        ("let #{x: a, y: b,} = #{x: 1, y: 2}; a * 10 + b", 12),
+        ("let #{x, y} = #{x: 1, y: 2}; x * 10 + y", 12),
+        ("let #{x: a, y: b,} = #{y: 2, x: 1}; a * 10 + b", 12),
         ("let #{\"hello, world!\": a} = #{\"hello, world!\": 42}; a", 42),
-        ("let #{x, ...r} = #{x: 1, y: 2, z: 3}; if \"x\" in r { 0 } else { r.len() * 100 + r.y * 10 + r.z }", 223),
-        ("let #{x, nope} = #{x: 1}; if nope == () { 42 } else { 0 }", 42),
-        ("let #{} = #{x: 1}; 42", 42),
+        ("let #{} = #{}; 42", 42),
         ("let #{p: #{q: _, r}} = #{p: #{q: 1, r: 42}}; r", 42),
+        // Extra properties
+        ("let #{x, ...} = #{x: 42, y: 2, z: 3}; x", 42),
+        ("let #{x, ...,} = #{x: 42}; x", 42),
+        ("let #{...} = #{x: 1}; 42", 42),
+        ("let #{x, ...r} = #{x: 1, y: 2, z: 3}; if \"x\" in r { 0 } else { r.len() * 100 + r.y * 10 + r.z }", 223),
+        ("let #{x, ...r} = #{x: 1}; r.len()", 0),
+        // Optional properties
+        ("let #{x?, y} = #{x: 1, y: 2}; x * 10 + y", 12),
+        ("let #{x, nope?} = #{x: 1}; if nope == () { 42 } else { 0 }", 42),
+        ("let #{x, nope?: a, \"no pe\"?: b, z?: _} = #{x: 1}; if a == () && b == () { 42 } else { 0 }", 42),
+        ("let #{x?, ...r} = #{y: 42}; if x == () { r.y } else { 0 }", 42),
         #[cfg(not(feature = "no_index"))]
         ("const [id, #{tags: [t, ...], ...m}] = [7, #{tags: [5, 6], n: 3}]; id * 100 + t * 10 + m.n", 753),
         #[cfg(not(feature = "no_index"))]
@@ -198,36 +204,54 @@ fn test_destructuring_map() {
     assert_eq!(err("let #{x: a, y: a} = m;"), ParseErrorType::DuplicatedVariable("a".into()));
     assert_eq!(err("let #{1: a} = m;"), ParseErrorType::PropertyExpected);
     assert!(matches!(err("let #{\"x\"} = m;"), ParseErrorType::MissingToken(t, ..) if t == ":"));
+    assert!(matches!(err("let #{\"x\"?} = m;"), ParseErrorType::MissingToken(t, ..) if t == ":"));
     assert!(matches!(err("let #{...r, x} = m;"), ParseErrorType::MissingToken(t, ..) if t == "}"));
+    assert!(matches!(err("let #{..., x} = m;"), ParseErrorType::MissingToken(t, ..) if t == "}"));
     assert!(matches!(err("let #{x = m;"), ParseErrorType::MissingToken(..)));
-
-    assert!(matches!(*engine.run("let #{x} = 1;").unwrap_err(), EvalAltResult::ErrorMismatchDataType(..)));
-
-    engine.set_fail_on_invalid_map_property(true);
-    assert!(matches!(
-        *engine.run("let #{x, nope} = #{x: 1};").unwrap_err(),
-        EvalAltResult::ErrorPropertyNotFound(p, ..) if p == "nope"
-    ));
+    assert!(matches!(err("let #{x?: #{y}} = m;"), ParseErrorType::BadInput(..)));
+    assert_eq!(err("let #{x: y?} = m;"), ParseErrorType::MissingToken(",".into(), "to separate the items of this pattern".into()));
 }
 
 #[cfg(not(feature = "no_object"))]
-#[cfg(feature = "internals")]
 #[test]
-fn test_destructuring_missing_property_callback() {
+fn test_destructuring_map_mismatch() {
     let mut engine = Engine::new();
+    let mut scope = Scope::new();
 
-    engine.on_map_missing_property(|map: &mut Map, prop, _| match prop {
-        "len" => Ok(rhai::Dynamic::from(map.len() as INT).into()),
-        "fresh" => {
-            map.insert("fresh".into(), (42 as INT).into());
-            map.get_mut("fresh").unwrap().try_into()
+    // Without `...`, there can be no other properties
+    for (script, msg) in [
+        ("let #{x} = #{x: 1, y: 2, z: 3};", "Data type incorrect: object map with extra property 'y' (expecting object map with no extra properties) (line 1, position 5)"),
+        ("let #{x, y?} = #{x: 1, z: 3};", "Data type incorrect: object map with extra property 'z' (expecting object map with no extra properties) (line 1, position 5)"),
+        ("let #{} = #{x: 1};", "Data type incorrect: object map with extra property 'x' (expecting object map with no extra properties) (line 1, position 5)"),
+        ("let #{x, p: #{}} = #{x: 1, p: #{q: 1}};", "Data type incorrect: object map with extra property 'q' (expecting object map with no extra properties) (line 1, position 13)"),
+        ("let #{x} = 1;", "Data type incorrect: i64 (expecting map) (line 1, position 5)"),
+    ] {
+        let err = engine.run_with_scope(&mut scope, script).unwrap_err();
+        assert!(matches!(*err, EvalAltResult::ErrorMismatchDataType(..)), "{script}");
+        #[cfg(not(feature = "only_i32"))]
+        #[cfg(not(feature = "no_position"))]
+        assert_eq!(err.to_string(), msg, "{script}");
+        // No variable is defined
+        assert!(scope.is_empty(), "{script}");
+        let _ = msg;
+    }
+
+    // With or without `...`, the properties in the pattern must exist, no matter how the engine
+    // treats reading a missing one
+    #[cfg(feature = "internals")]
+    engine.on_map_missing_property(|_, _, _| Ok(rhai::Dynamic::from(42 as INT).into()));
+
+    for fail in [false, true] {
+        engine.set_fail_on_invalid_map_property(fail);
+
+        for script in ["let #{x, nope} = #{x: 1};", "let #{x, nope, ...} = #{x: 1, y: 2};", "let #{x, nope, ...r} = #{x: 1, y: 2};"] {
+            let err = engine.run_with_scope(&mut scope, script).unwrap_err();
+            assert!(matches!(*err, EvalAltResult::ErrorPropertyNotFound(ref p, ..) if p == "nope"), "{script}");
+            assert!(scope.is_empty(), "{script}");
         }
-        _ => Err(EvalAltResult::ErrorPropertyNotFound(prop.into(), rhai::Position::NONE).into()),
-    });
 
-    assert_eq!(engine.eval::<INT>("let #{x, len, y} = #{x: 1, y: 2}; x * 100 + len * 10 + y").unwrap(), 122);
-    assert_eq!(engine.eval::<INT>("let #{fresh, ...r} = #{x: 1}; fresh * 10 + r.len()").unwrap(), 421);
-    assert!(engine.run("let #{nope} = #{x: 1};").is_err());
+        assert!(engine.eval::<bool>("let #{x, nope?} = #{x: 1}; nope == ()").unwrap());
+    }
 }
 
 #[cfg(not(feature = "no_module"))]

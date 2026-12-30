@@ -23,7 +23,7 @@ Bug fixes
 New features
 ------------
 
-* `let` and `const` can now take apart an array or an object map into several variables at once, e.g. `let [first, _, ...rest] = array;` or `const #{ name, age: years } = person;`. Patterns can be nested ([`#684`](https://github.com/rhaiscript/rhai/issues/684)).
+* `let` and `const` can now take apart an array or an object map into several variables at once, e.g. `let [first, _, ...rest] = array;` or `const #{ name, age: years, ... } = person;`. Without `...`, the value must have exactly that shape. Patterns can be nested ([`#684`](https://github.com/rhaiscript/rhai/issues/684)).
 
 Enhancements
 ------------

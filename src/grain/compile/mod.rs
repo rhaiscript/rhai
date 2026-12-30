@@ -67,7 +67,7 @@ fn fits(pattern: &Pattern) -> bool {
         Pattern::Array(items, ..) => items.len() <= u16::MAX as usize && items.iter().all(fits),
         #[cfg(not(feature = "no_object"))]
         Pattern::Map(items, ..) => {
-            items.len() <= u16::MAX as usize && items.iter().all(|(.., item)| fits(item))
+            items.len() <= u16::MAX as usize && items.iter().all(|item| fits(&item.pattern))
         }
     }
 }
@@ -1083,8 +1083,9 @@ impl Lowering {
             #[cfg(not(feature = "no_object"))]
             Pattern::Map(items, rest, pos) => {
                 self.caps.insert(Caps::MAP);
-                for (name, ..) in items {
-                    self.constant(name.clone().into());
+                for item in items {
+                    self.constant(item.name.clone().into());
+                    self.constant(item.optional.into());
                 }
                 let kind = Unpacking::Map {
                     keep_rest: rest.is_some(),
@@ -1095,7 +1096,7 @@ impl Lowering {
 
                 items
                     .iter()
-                    .map(|(.., item)| item)
+                    .map(|item| &item.pattern)
                     .chain(rest.as_deref())
                     .collect()
             }

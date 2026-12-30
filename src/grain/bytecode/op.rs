@@ -110,9 +110,10 @@ pub enum Unpacking {
         /// Whether those are pushed too, as one array.
         keep: bool,
     },
-    /// An object map, with a property name per item on top of the operand stack.
+    /// An object map, with the name of each property on top of the operand stack.
     Map {
         /// Whether the properties not asked for are pushed too, as one map.
+        /// If not, there cannot be any.
         keep_rest: bool,
     },
 }
@@ -677,8 +678,9 @@ pub enum Op {
     ///
     /// The items are pushed in reverse, so they are popped in source order.
     ///
-    /// For a map, the operand stack also holds `[k0, .., k(count-1)]` above
-    /// everything else. They are popped first and do not count towards `depth`.
+    /// For a map, the operand stack also holds `[k0, o0, .., k(count-1), o(count-1)]`
+    /// above everything else: each property name, and whether it can be missing.
+    /// They are popped first and do not count towards `depth`.
     ///
     /// ## Position
     ///

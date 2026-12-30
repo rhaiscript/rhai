@@ -2,10 +2,6 @@
 #![cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
 #![cfg(any(not(feature = "no_ast"), feature = "grain"))]
 
-#[cfg(not(feature = "no_object"))]
-use super::{Caches, GlobalRuntimeState};
-#[cfg(not(feature = "no_object"))]
-use crate::Scope;
 use crate::{Dynamic, Engine, Position, RhaiResultOf, StaticVec, ERR};
 #[cfg(feature = "no_std")]
 use std::prelude::v1::*;
@@ -55,67 +51,45 @@ impl Engine {
     }
     /// Take the properties asked for by an object map pattern out of an object map.
     ///
-    /// A missing property is treated in the same way as when reading it.
+    /// Each property comes with whether it is optional. If so, it is `()` when missing.
     ///
     /// If `keep_rest` is `true`, the properties not asked for come last, as one object map.
+    /// Otherwise there cannot be any.
     #[cfg(not(feature = "no_object"))]
     pub(crate) fn unpack_map<S: AsRef<str>>(
         &self,
-        global: &mut GlobalRuntimeState,
-        caches: &mut Caches,
-        scope: &mut Scope,
-        mut this_ptr: Option<&mut Dynamic>,
         value: Dynamic,
-        properties: impl Iterator<Item = S> + Clone,
+        properties: impl Iterator<Item = (S, bool)>,
         keep_rest: bool,
         pos: Position,
     ) -> RhaiResultOf<StaticVec<Dynamic>> {
-        #[cfg(not(feature = "internals"))]
-        let _ = (global, caches, scope, &mut this_ptr);
-
         let typ = value.type_name();
 
         let mut map = value
             .try_cast::<crate::Map>()
             .ok_or_else(|| self.make_type_mismatch_err::<crate::Map>(typ, pos))?;
 
-        // Handle missing properties first, so a callback sees the entire object map.
-        let mut missing = StaticVec::<Option<Dynamic>>::new_const();
+        let mut values = StaticVec::new_const();
 
-        for name in properties.clone() {
+        for (name, optional) in properties {
             let name = name.as_ref();
 
-            if map.contains_key(name) {
-                missing.push(None);
-                continue;
+            match map.remove(name) {
+                Some(value) => values.push(value),
+                None if optional => values.push(Dynamic::UNIT),
+                None => return Err(ERR::ErrorPropertyNotFound(name.to_string(), pos).into()),
             }
-
-            #[cfg(feature = "internals")]
-            if let Some(ref cb) = self.missing_map_property {
-                let this_ptr = this_ptr.as_deref_mut();
-                let context = super::EvalContext::new(self, global, caches, scope, this_ptr);
-                let value = cb(&mut map, name, context).map_err(|err| err.fill_position(pos))?;
-                missing.push(Some(value.take_or_clone()));
-                continue;
-            }
-
-            if self.fail_on_invalid_map_property() {
-                return Err(ERR::ErrorPropertyNotFound(name.to_string(), pos).into());
-            }
-
-            missing.push(Some(Dynamic::UNIT));
         }
-
-        let mut values: StaticVec<Dynamic> = properties
-            .zip(missing)
-            .map(|(name, missing)| {
-                let value = map.remove(name.as_ref());
-                missing.or(value).unwrap_or(Dynamic::UNIT)
-            })
-            .collect();
 
         if keep_rest {
             values.push(Dynamic::from_map(map));
+        } else if let Some(name) = map.keys().next() {
+            return Err(ERR::ErrorMismatchDataType(
+                "object map with no extra properties".into(),
+                format!("object map with extra property '{name}'"),
+                pos,
+            )
+            .into());
         }
 
         Ok(values)

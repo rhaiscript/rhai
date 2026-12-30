@@ -197,7 +197,7 @@ pub mod tag {
     pub const UNPACK_ARRAY_SKIP: u8 = 0x51;
     /// [`Op::Unpack`](super::Op::Unpack) an array and keep the rest.
     pub const UNPACK_ARRAY_REST: u8 = 0x52;
-    /// [`Op::Unpack`](super::Op::Unpack) an object map and drop the rest.
+    /// [`Op::Unpack`](super::Op::Unpack) an object map with no other properties.
     pub const UNPACK_MAP: u8 = 0x53;
     /// [`Op::Unpack`](super::Op::Unpack) an object map and keep the rest.
     pub const UNPACK_MAP_REST: u8 = 0x54;

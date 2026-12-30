@@ -823,7 +823,7 @@ fn effect(op: &Op, pools: &Pools) -> (usize, usize, usize) {
             let (names, rest) = match kind {
                 Unpacking::Array => (0, false),
                 Unpacking::ArrayRest { keep, .. } => (0, *keep),
-                Unpacking::Map { keep_rest } => (count, *keep_rest),
+                Unpacking::Map { keep_rest } => (count * 2, *keep_rest),
             };
             (
                 *depth as usize + 1 + names,

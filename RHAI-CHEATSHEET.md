@@ -61,13 +61,14 @@ opts?.a?.b;                     // ?. short-circuits on ()
 let [a, _, c] = [1, 2, 3];              // `_` skips one item
 let [first, ...rest] = [1, 2, 3];       // rest == [2, 3]
 let [head, ..., tail] = [1, 2, 3, 4];   // bare `...` skips any number
-let #{name, age: years} = #{name: "Ann", age: 42, id: 7};   // extra properties are ignored
+let #{name, age: years} = #{name: "Ann", age: 42};          // renames `age`
+let #{email?, ...} = #{name: "Ann"};    // `?`: email == () if missing; `...`: other properties are fine
 let #{id, ...others} = #{id: 7, x: 1};  // others == #{x: 1}
 const [n, #{tags: [t, ...]}] = [1, #{tags: ["x", "y"]}];    // nested
 ```
 
-- Without `...`, the array must have exactly as many items as the pattern, or it is an error.
-- A missing map property gives `()`, like reading it.
+- Without `...`, the shape must be exact: an array with more or fewer items than the pattern, or an object map with other properties, is an error.
+- A property in the pattern must exist, unless it is followed by `?`. This differs from reading `map.prop`, which gives `()`.
 - Not for assignment, `for` or function parameters: `[a, b] = [b, a]` is an error, `let [a, b] = [b, a];` works.
 
 ## IMPORTANT: value semantics

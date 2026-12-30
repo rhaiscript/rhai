@@ -3,6 +3,8 @@
 use crate::api::options::LangOptions;
 #[cfg(not(feature = "no_index"))]
 use crate::ast::ArrayRest;
+#[cfg(not(feature = "no_object"))]
+use crate::ast::MapProperty;
 #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
 use crate::ast::Pattern;
 use crate::ast::{
@@ -46,6 +48,10 @@ const SCOPE_SEARCH_BARRIER_MARKER: &str = "$ BARRIER $";
 /// Symbol for the rest of the items in a destructuring pattern.
 #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
 const PATTERN_REST: &str = "...";
+
+/// Symbol for a property that can be missing in a destructuring pattern.
+#[cfg(not(feature = "no_object"))]
+const PATTERN_OPTIONAL: &str = "?";
 
 impl PERR {
     /// Make a [`ParseError`] using the current type and position.
@@ -3326,17 +3332,22 @@ impl Engine {
         // #{ ...
         let start_pos = eat_token(state.input, &Token::MapStart);
 
-        let mut items = ThinVec::<(ImmutableString, Pattern)>::new();
+        let mut items = ThinVec::<MapProperty>::new();
         let mut rest = None;
 
         loop {
             let (name, pos, is_var_name) = match state.input.next().unwrap() {
                 (Token::RightBrace, ..) => break,
-                // ...name
-                (Token::Reserved(s), _) if s.as_str() == PATTERN_REST => {
-                    let (name, pos) = parse_var_name(state)?;
-                    let var = self.new_pattern_var(state, &settings, name, pos, access, names)?;
-                    rest = Some(var.into());
+                // ... or ...name
+                (Token::Reserved(s), pos) if s.as_str() == PATTERN_REST => {
+                    let pattern = match state.input.peek().unwrap() {
+                        (Token::Comma | Token::RightBrace, ..) => Pattern::Skip(pos),
+                        _ => {
+                            let (name, pos) = parse_var_name(state)?;
+                            self.new_pattern_var(state, &settings, name, pos, access, names)?
+                        }
+                    };
+                    rest = Some(pattern.into());
 
                     // The rest must be the last
                     match_token(state.input, &Token::Comma);
@@ -3368,15 +3379,33 @@ impl Engine {
                 _ => return Err(PERR::PropertyExpected.into_err(state.insertion_position())),
             };
 
-            if items.iter().any(|(p, ..)| p == name.as_str()) {
+            if items.iter().any(|p| p.name == name.as_str()) {
                 return Err(PERR::DuplicatedProperty(name.to_string()).into_err(pos));
             }
 
             let property = self.get_interned_string(name.as_str());
 
+            // property?
+            let optional = matches!(state.input.peek().unwrap(), (Token::Reserved(s), ..) if s.as_str() == PATTERN_OPTIONAL);
+
+            if optional {
+                state.input.next();
+            }
+
             let pattern = if match_token(state.input, &Token::Colon).0 {
                 // property : pattern
-                self.parse_pattern(state, settings, access, names)?
+                let pattern = self.parse_pattern(state, settings, access, names)?;
+
+                if optional && !matches!(pattern, Pattern::Skip(..) | Pattern::Variable(..)) {
+                    // There would be nothing to take apart if the property is missing
+                    return Err(PERR::BadInput(LexError::ImproperSymbol(
+                        PATTERN_OPTIONAL.into(),
+                        format!("The optional property '{name}' can only go to a variable or '_'"),
+                    ))
+                    .into_err(pos));
+                }
+
+                pattern
             } else if is_var_name {
                 // property
                 self.new_pattern_var(state, &settings, name, pos, access, names)?
@@ -3388,7 +3417,11 @@ impl Engine {
                 .into_err(state.insertion_position()));
             };
 
-            items.push((property, pattern));
+            items.push(MapProperty {
+                name: property,
+                optional,
+                pattern,
+            });
 
             match_pattern_separator(state, &Token::RightBrace, MISSING_RBRACE)?;
         }

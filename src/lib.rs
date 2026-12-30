@@ -393,6 +393,10 @@ pub use ast::CustomExpr;
 #[cfg(not(feature = "no_ast"))]
 pub use ast::ArrayRest;
 #[cfg(feature = "internals")]
+#[cfg(not(feature = "no_object"))]
+#[cfg(not(feature = "no_ast"))]
+pub use ast::MapProperty;
+#[cfg(feature = "internals")]
 #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
 #[cfg(not(feature = "no_ast"))]
 pub use ast::Pattern;

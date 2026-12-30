@@ -14,6 +14,8 @@ pub use expr::{BinaryExpr, Expr, FnCallExpr};
 pub use flags::ASTFlags;
 #[cfg(not(feature = "no_index"))]
 pub use pattern::ArrayRest;
+#[cfg(not(feature = "no_object"))]
+pub use pattern::MapProperty;
 #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
 pub use pattern::Pattern;
 pub use stmt::{

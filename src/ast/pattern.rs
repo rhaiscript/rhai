@@ -22,6 +22,19 @@ pub struct ArrayRest {
     pub keep: bool,
 }
 
+/// _(internals)_ A property in an object map pattern.
+/// Exported under the `internals` feature only.
+#[cfg(not(feature = "no_object"))]
+#[derive(Debug, Clone, Hash)]
+pub struct MapProperty {
+    /// Name of the property.
+    pub name: ImmutableString,
+    /// Is it followed by a `?`, so that a missing property gives `()`?
+    pub optional: bool,
+    /// What the value of the property goes to.
+    pub pattern: Pattern,
+}
+
 /// _(internals)_ The left-hand side of a destructuring `let` or `const` statement.
 /// Exported under the `internals` feature only.
 #[derive(Debug, Clone, Hash)]
@@ -37,15 +50,12 @@ pub enum Pattern {
     /// `[` pattern `,` ... `]`
     #[cfg(not(feature = "no_index"))]
     Array(ThinVec<Pattern>, Option<ArrayRest>, Position),
-    /// `#{` property `:` pattern `,` ... `}`
+    /// `#{` property \[`?`\] `:` pattern `,` ... `}`
     ///
-    /// The last field is the variable, if any, that keeps the remaining properties.
+    /// The second field is what the remaining properties go to: a variable, or
+    /// [`Skip`][Pattern::Skip] for a `...` alone. Without it, there can be no other properties.
     #[cfg(not(feature = "no_object"))]
-    Map(
-        ThinVec<(ImmutableString, Pattern)>,
-        Option<Box<Pattern>>,
-        Position,
-    ),
+    Map(ThinVec<MapProperty>, Option<Box<Pattern>>, Position),
 }
 
 impl Pattern {
@@ -76,7 +86,7 @@ impl Pattern {
             #[cfg(not(feature = "no_object"))]
             Self::Map(items, rest, ..) => items
                 .iter()
-                .map(|(.., p)| p)
+                .map(|p| &p.pattern)
                 .chain(rest.as_deref())
                 .for_each(|p| p.collect_leaves(leaves)),
         }
@@ -102,7 +112,7 @@ impl Pattern {
             #[cfg(not(feature = "no_object"))]
             Self::Map(items, rest, ..) => items
                 .iter_mut()
-                .map(|(.., p)| p)
+                .map(|p| &mut p.pattern)
                 .chain(rest.as_deref_mut())
                 .for_each(|p| p.set_indices(f)),
         }
