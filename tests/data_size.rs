@@ -227,6 +227,7 @@ fn test_max_array_size() {
     // `pad` must also enforce the string/map limits when no array
     // size limit is configured: the padding item is replicated, so
     // its nested strings/maps count towards those limits.
+    #[cfg(not(feature = "no_object"))]
     {
         let mut engine = Engine::new();
         engine.set_max_string_size(10);
@@ -244,12 +245,7 @@ fn test_max_array_size() {
         ));
 
         // Within the limit still works.
-        assert_eq!(
-            engine
-                .eval::<INT>("let x = []; x.pad(5, \"a\"); len(x)")
-                .unwrap(),
-            5
-        );
+        assert_eq!(engine.eval::<INT>("let x = []; x.pad(5, \"a\"); len(x)").unwrap(), 5);
     }
 
     #[cfg(not(feature = "no_object"))]
