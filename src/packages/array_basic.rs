@@ -253,9 +253,15 @@ pub mod array_functions {
 
         let _ctx = ctx;
 
-        // Check if array will be over max size limit
+        // Check if array will be over max size limit.
+        // The padding item may itself contain strings, maps or nested
+        // arrays, so this must run whenever any data size limit is set,
+        // not only when `max_array_size` is set.  Otherwise a script can
+        // replicate a string/map item past `max_string_size` /
+        // `max_map_size` (allocating the full padded array first) simply
+        // because no array size limit was configured.
         #[cfg(not(feature = "unchecked"))]
-        if _ctx.engine().max_array_size() > 0 {
+        if _ctx.engine().has_data_size_limit() {
             let pad = len - array.len();
             let (a, m, s) = crate::eval::calc_array_sizes(array);
             let (ax, mx, sx) = crate::eval::calc_data_sizes(&item, true);
