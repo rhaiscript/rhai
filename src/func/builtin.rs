@@ -883,19 +883,24 @@ pub fn get_builtin_op_assignment_fn(op: &Token, x: &Dynamic, y: &Dynamic) -> Opt
 
         // char += char
         (Union::Char(..), Union::Char(..), PlusAssign) => Some((
-            |_, args| {
+            |_ctx, args| {
                 let y = args[1].as_char().unwrap();
                 let x = &mut *args[0].write_lock::<Dynamic>().unwrap();
+                let ch = x.as_char().unwrap();
+
+                #[cfg(not(feature = "unchecked"))]
+                _ctx.unwrap()
+                    .engine()
+                    .throw_on_size((0, 0, ch.len_utf8() + y.len_utf8()))?;
 
                 let mut buf = crate::new_smart_string();
-                buf.push(x.as_char().unwrap());
+                buf.push(ch);
                 buf.push(y);
-
                 *x = buf.into();
 
                 Ok(Dynamic::UNIT)
             },
-            false,
+            CHECKED_BUILD,
         )),
 
         (Union::Str(..), Union::Str(..), _) => match op {

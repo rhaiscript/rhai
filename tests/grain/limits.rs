@@ -279,6 +279,29 @@ fn interpolation_respects_the_string_limit() {
     assert_eq!(format!("{vm:?}"), format!("{walker:?}"), "including the position of the segment that went over",);
 }
 
+/// A dispatched op-assignment mutates its target in place, so the size
+/// limit must be checked against the target afterwards — as the walker
+/// does. `s += [s]` is not a built-in op-assignment: it dispatches to the
+/// registered `+=` for a string and a `Dynamic`, which appends the array's
+/// printed form and takes the string past `max_string_size`.
+#[test]
+#[cfg(not(any(feature = "no_index", feature = "unchecked")))]
+fn dispatched_op_assign_respects_the_string_limit() {
+    let mut engine = Engine::new();
+    engine.set_max_string_size(8);
+
+    let source = r#"let s = "abc"; s += [s]; s"#;
+    let ast = engine.compile(source).expect("must compile");
+    let program = Compiler::new().compile(&ast);
+    assert_eq!(program.residual_count(), 0, "must be lowered, not walked");
+
+    let walker = engine.eval_ast_with_scope::<Dynamic>(&mut Scope::new(), &ast).expect_err("the walker must refuse it");
+    let vm = Vm::new(&engine).eval_with_scope(&mut Scope::new(), &program).expect_err("and so must the VM");
+
+    assert!(matches!(*vm, EvalAltResult::ErrorDataTooLarge(..)), "got {vm:?}",);
+    assert_eq!(format!("{vm:?}"), format!("{walker:?}"), "including the position of the op-assignment",);
+}
+
 /// A loop that does terminate must not be killed by the tick itself, and must
 /// still produce the value Rhai produces.
 #[test]
