@@ -924,3 +924,21 @@ fn test_serde_de_ignored_fields() {
         assert!(from_dynamic::<StrictConfig>(&value).is_err());
     }
 }
+
+#[test]
+#[cfg(not(feature = "no_index"))]
+fn test_serde_de_array_too_long() {
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    struct Pair(INT, INT);
+
+    let array = Dynamic::from_array(vec![(1 as INT).into(), (2 as INT).into(), (3 as INT).into()]);
+
+    let err = from_dynamic::<(INT, INT)>(&array).unwrap_err().to_string();
+    assert!(err.contains("invalid length 3, expected 2 elements in sequence"), "{err}");
+    assert!(from_dynamic::<[INT; 2]>(&array).is_err());
+    assert!(from_dynamic::<Pair>(&array).is_err());
+
+    assert_eq!(from_dynamic::<(INT, INT, INT)>(&array).unwrap(), (1, 2, 3));
+    assert_eq!(from_dynamic::<Vec<INT>>(&array).unwrap(), [1, 2, 3]);
+}

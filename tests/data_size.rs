@@ -552,3 +552,13 @@ fn test_replace_max_string_size() {
         assert!(matches!(*engine.run(script).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)), "{script}");
     }
 }
+
+#[test]
+#[cfg(not(feature = "no_index"))]
+fn test_blob_char_assignment_size() {
+    let mut engine = Engine::new();
+    engine.set_max_array_size(3);
+
+    assert_eq!(engine.eval::<rhai::Blob>("let b = blob(1); b += 'é'; b").unwrap(), [0, 0xc3, 0xa9]);
+    assert!(matches!(*engine.run("let b = blob(2); b += 'é';").unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
+}

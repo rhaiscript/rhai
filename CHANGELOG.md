@@ -10,6 +10,7 @@ Bug fixes
 * Definition files no longer contain broken type names for generic types, such as `-> EvalAltResult>>` for a fallible function or `-> Point>` for a function returning `Vec<Point>`, and a function without a return value is now written as returning `()` (thanks [`@kamalbuilds`](https://github.com/kamalbuilds) [`#1323`](https://github.com/rhaiscript/rhai/pull/1323)).
 * Deserializing an array that is too long into a tuple, tuple struct or fixed-size Rust array with `serde` is now an error, instead of silently dropping the extra items (thanks [`@kamalbuilds`](https://github.com/kamalbuilds) [`#1324`](https://github.com/rhaiscript/rhai/pull/1324)).
 * String `replace` with a string substitute now checks `max_string_size` before allocating the result, so two inputs inside the limit cannot force an allocation far beyond it (thanks [`@Antoniarliando1`](https://github.com/Antoniarliando1) [`#1322`](https://github.com/rhaiscript/rhai/pull/1322)).
+* Appending a character to a BLOB with `+=` now counts all its UTF-8 bytes towards `max_array_size` (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1326`](https://github.com/rhaiscript/rhai/pull/1326)).
 * Appending an array with `+=` now checks the maximum array size before the array grows, instead of letting it exceed the limit (thanks [`@Writepro`](https://github.com/Writepro) [`#1318`](https://github.com/rhaiscript/rhai/pull/1318)).
 * Joining two characters with `+=` now checks `max_string_size` just like `+` (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1309`](https://github.com/rhaiscript/rhai/pull/1309)).
 * Rhai and Rhai Grain's `call_fn_with_options` now matches a typed function (if the `this` pointer is bound) before falling back to an untyped function ([`@1302`](https://github.com/rhaiscript/rhai/pull/1302)).
@@ -29,6 +30,7 @@ Bug fixes
 * `export let x` and `export const x` now export the new value of `x` when a variable of the same name is already defined earlier in the script, instead of the value of the last variable (thanks [`@taranjotbuilds`](https://github.com/taranjotbuilds) [`#1315`](https://github.com/rhaiscript/rhai/pull/1315)).
 * `Engine::set_max_modules` now stops import cycles (a module that imports itself, or modules that import each other), as documented, instead of overflowing the stack. A module now counts towards the limit while it is loading, so the modules that it imports in turn are checked against the right count (thanks [`@Mort1d`](https://github.com/Mort1d) [`#1310`](https://github.com/rhaiscript/rhai/pull/1310)).
 * In Rhai Grain, a dispatched op-assignment (e.g. `s += [s]`) now checks `max_string_size` against the mutated target, as the AST walker does, instead of letting the value grow past the limit (thanks [`@gofursp`](https://github.com/gofursp) [`#1317`](https://github.com/rhaiscript/rhai/pull/1317)).
+* Assigning to a property of a constant object map (e.g. `const x = #{a: 1}; x.a = 2`) now gives the name of the constant in the error, instead of `Cannot modify constant` without a name (thanks [`@menttii`](https://github.com/menttii) [`#1321`](https://github.com/rhaiscript/rhai/pull/1321)).
 
 Enhancements
 ------------
