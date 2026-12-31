@@ -966,6 +966,19 @@ fn move_constant_arg(arg_expr: &mut Expr) -> bool {
     }
 }
 
+/// Is a property missing from a map just `()`?
+///
+/// Otherwise it must be left for the runtime, which raises an error or calls the callback.
+#[cfg(not(feature = "no_object"))]
+fn can_fold_missing_property(engine: &Engine) -> bool {
+    #[cfg(feature = "internals")]
+    if engine.missing_map_property.is_some() {
+        return false;
+    }
+
+    !engine.fail_on_invalid_map_property()
+}
+
 /// Optimize an [expression][Expr].
 fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
     // These keywords are handled specially
@@ -1007,7 +1020,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
         #[cfg(not(feature = "no_object"))]
         Expr::Dot(x, ..) if !_chaining => match (&mut x.lhs, &mut x.rhs) {
             // map.string
-            (Expr::Map(m, pos), Expr::Property(p, ..)) if m.0.iter().all(|(.., x)| x.is_pure()) => {
+            (Expr::Map(m, pos), Expr::Property(p, ..)) if m.0.iter().all(|(.., x)| x.is_pure()) && (m.1.contains_key(p.2.as_str()) || can_fold_missing_property(state.engine)) => {
                 // Map literal where everything is pure - promote the indexed item.
                 // All other items can be thrown away.
                 // The template holds every key, with `()` standing in for a value that is
@@ -1022,7 +1035,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             #[cfg(not(feature = "no_module"))]
             (Expr::Variable(v, ..), rhs) if !v.2.is_empty() => optimize_expr(rhs, state, true),
             // var.property where var is a constant map
-            (Expr::Variable(v, _, pos) , Expr::Property(p, ..))  if state.propagate_constants && state.find_literal_constant(&v.1).map_or(false,Dynamic::is_map) => {
+            (Expr::Variable(v, _, pos) , Expr::Property(p, ..))  if state.propagate_constants && state.find_literal_constant(&v.1).map_or(false, |value| value.as_map_ref().map_or(false, |m| m.contains_key(p.2.as_str()) || can_fold_missing_property(state.engine))) => {
                 let v = state.find_literal_constant(&v.1).unwrap().as_map_ref().unwrap().get(p.2.as_str()).cloned().unwrap_or(Dynamic::UNIT);
                 *expr = Expr::from_dynamic(v, *pos);
                 state.set_dirty();
@@ -1081,7 +1094,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
                 *expr = result;
             }
             // map[string]
-            (Expr::Map(m, pos), Expr::StringConstant(s, ..)) if m.0.iter().all(|(.., x)| x.is_pure()) => {
+            (Expr::Map(m, pos), Expr::StringConstant(s, ..)) if m.0.iter().all(|(.., x)| x.is_pure()) && (m.1.contains_key(s.as_str()) || can_fold_missing_property(state.engine)) => {
                 // Map literal where everything is pure - promote the indexed item.
                 // All other items can be thrown away.
                 // The template holds every key, with `()` standing in for a value that is
@@ -1094,7 +1107,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             }
             // map[string] - constant
             #[cfg(not(feature = "no_object"))]
-            (Expr::DynamicConstant(cst, pos ), Expr::StringConstant(s, ..)) if cst.is_map() => {
+            (Expr::DynamicConstant(cst, pos ), Expr::StringConstant(s, ..)) if cst.as_map_ref().map_or(false, |m| m.contains_key(s.as_str()) || can_fold_missing_property(state.engine)) => {
                 // Constant map - promote the indexed item.
                 state.set_dirty();
                 let mut cst = mem::take(cst);
@@ -1134,7 +1147,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             (Expr::Variable(v, ..), rhs) if !v.2.is_empty() => optimize_expr(rhs, state, true),
             // var[property] where var is a constant map variable
             #[cfg(not(feature = "no_object"))]
-            (Expr::Variable(v, _, pos) , Expr::StringConstant(s, ..))  if state.propagate_constants && state.find_literal_constant(&v.1).map_or(false, Dynamic::is_map) => {
+            (Expr::Variable(v, _, pos) , Expr::StringConstant(s, ..))  if state.propagate_constants && state.find_literal_constant(&v.1).map_or(false, |value| value.as_map_ref().map_or(false, |m| m.contains_key(s.as_str()) || can_fold_missing_property(state.engine))) => {
                 let v = state.find_literal_constant(&v.1).unwrap().as_map_ref().unwrap().get(s.as_str()).cloned().unwrap_or(Dynamic::UNIT);
                 *expr = Expr::from_dynamic(v, *pos);
                 state.set_dirty();

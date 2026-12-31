@@ -557,3 +557,20 @@ fn test_optimizer_stops_constants_propagation_after_eval() {
         }
     }
 }
+
+#[cfg(not(feature = "no_object"))]
+#[test]
+fn test_optimizer_missing_map_property() {
+    let mut engine = Engine::new();
+    engine.set_fail_on_invalid_map_property(true);
+
+    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+        engine.set_optimization_level(level);
+
+        for script in ["#{a: 1}.b", r#"#{a: 1}["b"]"#, "const M = #{a: 1}; M.b", r#"const M = #{a: 1}; M["b"]"#] {
+            assert!(matches!(*engine.eval::<INT>(script).unwrap_err(), EvalAltResult::ErrorPropertyNotFound(..)), "{level:?}: {script}");
+        }
+
+        assert_eq!(engine.eval::<INT>("const M = #{a: 1}; M.a").unwrap(), 1);
+    }
+}
