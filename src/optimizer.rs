@@ -429,13 +429,14 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
         // `var` is read before `expr` in the former but after it in the latter, so `expr` must not
         // change `var`, e.g. `x = x + x.pop()`.
         //
-        // KNOWN LIMITATION: When `var` is captured by a closure, any function or method call in
-        // `expr` may run that closure and change `var` without naming it. For example, this gives
-        // 13 instead of 3:
+        // KNOWN LIMITATION: When `var` is captured by a closure, a function or method call in
+        // `expr` may run that closure and change `var` without naming it. Only `call` is detected.
+        // For example, this gives 13 instead of 3:
         //
+        //      fn foo(f) { f.call() }
         //      let x = 1;
         //      let f = || { x += 10; 2 };
-        //      x = x + f.call();
+        //      x = x + foo(f);
         //
         // Catching it means giving up the rewrite for all expressions with a function call, which
         // costs a copy of the value each time.

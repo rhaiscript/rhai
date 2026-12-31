@@ -604,6 +604,11 @@ fn test_optimizer_op_assignment_order() {
             (r#"let x = "abc"; x = x + x.pop(); x.len"#, 4),
             #[cfg(not(feature = "no_function"))]
             ("fn foo() { x = 3; 2 } let x = 1; x = x + foo!(); x", 3),
+            #[cfg(not(feature = "no_closure"))]
+            #[cfg(not(feature = "no_object"))]
+            ("let x = 1; let f = || { x += 10; 2 }; x = x + f.call(); x", 3),
+            #[cfg(not(feature = "no_closure"))]
+            ("let x = 1; let f = || { x += 10; 2 }; x = x + call(f); x", 3),
         ] {
             assert_eq!(engine.eval::<INT>(script).unwrap(), expected, "{level:?}: {script}");
         }
