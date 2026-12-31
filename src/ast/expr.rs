@@ -1,6 +1,8 @@
 //! Module defining script expressions.
 
 use super::{ASTFlags, ASTNode, Stmt, StmtBlock};
+#[cfg(not(feature = "no_optimize"))]
+use crate::engine::KEYWORD_EVAL;
 use crate::engine::KEYWORD_FN_PTR;
 use crate::eval::GlobalRuntimeState;
 use crate::func::FnCallHashes;
@@ -499,6 +501,27 @@ impl Expr {
             Self::Variable(x, ..) => Some(&x.1),
             _ => None,
         }
+    }
+    /// Does this expression tree refer to a variable by name?
+    ///
+    /// Also returns `true` when it contains something that can access the entire scope, i.e.
+    /// `eval`, a function call that captures the parent scope or custom syntax.
+    ///
+    /// Shadowing is not considered, so a different variable with the same name also counts.
+    #[cfg(not(feature = "no_optimize"))]
+    #[must_use]
+    pub(crate) fn references_variable(&self, name: &str) -> bool {
+        !self.walk(&mut Vec::new(), &mut |path| match path.last().unwrap() {
+            ASTNode::Expr(Self::FnCall(x, ..)) | ASTNode::Stmt(Stmt::FnCall(x, ..)) => {
+                !x.capture_parent_scope && x.name != KEYWORD_EVAL
+            }
+            #[cfg(not(feature = "no_custom_syntax"))]
+            ASTNode::Expr(Self::Custom(..)) => false,
+            ASTNode::Expr(x) => x.get_variable_name(true) != Some(name),
+            #[cfg(not(feature = "no_closure"))]
+            ASTNode::Stmt(Stmt::Share(x)) => x.iter().all(|(var, ..)| var.name != name),
+            ASTNode::Stmt(..) => true,
+        })
     }
     /// Get the [options][ASTFlags] of the expression.
     #[inline]

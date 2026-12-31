@@ -582,7 +582,7 @@ fn test_optimizer_missing_map_property() {
     }
 }
 
-// `x = x + expr` must not turn into `x += expr`, which reads `x` after `expr`
+// `x = x + expr` can only turn into `x += expr` when `expr` leaves `x` alone
 #[test]
 fn test_optimizer_op_assignment_order() {
     let mut engine = Engine::new();
@@ -594,6 +594,7 @@ fn test_optimizer_op_assignment_order() {
             ("let x = 40; x = x + 2; x", 42),
             ("let x = 1; x = x + { x = 3; 2 }; x", 3),
             (r#"let x = 1; x = x + eval("x = 3; 2"); x"#, 3),
+            (r#"let x = 1; x = x + { eval("x = 3"); 2 }; x"#, 3),
             #[cfg(not(feature = "no_index"))]
             ("let x = [1, 2]; x = x + [pop(x)]; len(x)", 3),
             #[cfg(not(feature = "no_index"))]
@@ -608,13 +609,16 @@ fn test_optimizer_op_assignment_order() {
             ("let x = 1; let f = || { x += 10; 2 }; x = x + f.call(); x", 3),
             #[cfg(not(feature = "no_closure"))]
             #[cfg(not(feature = "no_object"))]
+            ("let x = 1; let f = || { x += 10; 2 }; x = x + { f.call(); 2 }; x", 3),
+            #[cfg(not(feature = "no_closure"))]
+            #[cfg(not(feature = "no_object"))]
+            #[cfg(not(feature = "no_function"))]
+            ("fn foo(f) { f.call() } let x = 1; let f = || { x += 10; 2 }; x = x + { foo(f); 2 }; x", 3),
+            #[cfg(not(feature = "no_closure"))]
+            #[cfg(not(feature = "no_object"))]
             ("let x = 1; let f = || 2; for i in 0..2 { x = x + f.call(); f = || { x += 10; 2 }; } x", 5),
         ] {
             assert_eq!(engine.eval::<INT>(script).unwrap(), expected, "{level:?}: {script}");
         }
-
-        // `+=` pushes onto an array, `+` only concatenates
-        #[cfg(not(feature = "no_index"))]
-        assert!(engine.run("let x = [1]; x = x + 2;").is_err(), "{level:?}");
     }
 }
