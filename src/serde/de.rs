@@ -441,7 +441,20 @@ impl<'de> Deserializer<'de> for DynamicDeserializer<'de> {
         #[cfg(not(feature = "no_index"))]
         return self.0.downcast_ref::<crate::Array>().map_or_else(
             || self.type_error(),
-            |arr| _visitor.visit_seq(IterateDynamicArray::new(arr.iter())),
+            |arr| {
+                let mut seq = IterateDynamicArray::new(arr.iter());
+                let value = _visitor.visit_seq(&mut seq)?;
+
+                // A tuple reads only as many items as it has, so the others would be lost.
+                match seq.iter.count() {
+                    0 => Ok(value),
+                    extra => {
+                        let read = arr.len() - extra;
+                        let expected = format!("{read} elements in sequence");
+                        Err(Error::invalid_length(arr.len(), &expected.as_str()))
+                    }
+                }
+            },
         );
 
         #[cfg(feature = "no_index")]
