@@ -1199,6 +1199,7 @@ mod string_functions {
     ///
     /// print(text);        // prints "hey, world! hey, foobar!"
     /// ```
+
     #[rhai_fn(name = "replace", return_raw)]
     pub fn replace(
         ctx: NativeCallContext,
