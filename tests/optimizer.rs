@@ -614,3 +614,58 @@ fn test_optimizer_op_assignment_order() {
         }
     }
 }
+
+// A block or `??` returns a copy of a variable, so changing that copy must leave the variable alone
+#[test]
+fn test_optimizer_keep_copy_of_variable() {
+    let mut engine = Engine::new();
+
+    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+        engine.set_optimization_level(level);
+
+        for (script, expected) in [
+            #[cfg(not(feature = "no_index"))]
+            ("let x = [1, 2]; push({ x }, 3); len(x)", 2),
+            #[cfg(not(feature = "no_index"))]
+            ("let x = [1, 2]; push(() ?? x, 3); len(x)", 2),
+            #[cfg(not(feature = "no_index"))]
+            ("let x = [1, 2]; push(if true { x } else { [] }, 3); len(x)", 2),
+            #[cfg(not(feature = "no_object"))]
+            (r#"let x = "abc"; ({ x }).pop(); len(x)"#, 3),
+            #[cfg(not(feature = "no_object"))]
+            (r#"let x = "abc"; ({ x; }).pop(); len(x)"#, 3),
+            #[cfg(not(feature = "no_object"))]
+            (r#"let x = "abc"; ({ ({ x }) }).pop(); len(x)"#, 3),
+            #[cfg(not(feature = "no_object"))]
+            (r#"let x = "abc"; (() ?? x).pop(); len(x)"#, 3),
+            #[cfg(not(feature = "no_object"))]
+            (r#"let x = "abc"; (if true { x } else { "" }).pop(); len(x)"#, 3),
+            #[cfg(not(feature = "no_index"))]
+            #[cfg(not(feature = "no_object"))]
+            ("let x = [[1, 2]]; ({ x })[0].pop(); len(x[0])", 2),
+            #[cfg(not(feature = "no_index"))]
+            #[cfg(not(feature = "no_object"))]
+            ("let x = #{a: [1, 2]}; (() ?? x).a.pop(); len(x.a)", 2),
+            #[cfg(not(feature = "no_function"))]
+            #[cfg(not(feature = "no_object"))]
+            (r#"fn foo() { ({ this }).pop(); (() ?? this).pop(); len(this) } let x = "abc"; x.foo()"#, 3),
+            #[cfg(not(feature = "no_function"))]
+            #[cfg(not(feature = "no_object"))]
+            ("fn foo() { this += 1; } let x = 42; ({ x }).foo(); x", 42),
+            // The variable itself is still changed
+            #[cfg(not(feature = "no_object"))]
+            (r#"let x = "abc"; (x).pop(); len(x)"#, 2),
+            ("let x = 42; let y = { x }; y += 1; x", 42),
+        ] {
+            assert_eq!(engine.eval::<INT>(script).unwrap(), expected, "{level:?}: {script}");
+
+            #[cfg(feature = "grain")]
+            {
+                let ast = engine.compile(script).unwrap();
+                let program = rhai::grain::Compiler::new().compile(&ast);
+                let value = rhai::grain::Vm::new(&engine).eval_with_scope(&mut Scope::new(), &program).unwrap();
+                assert_eq!(value.as_int().unwrap(), expected, "Grain, {level:?}: {script}");
+            }
+        }
+    }
+}

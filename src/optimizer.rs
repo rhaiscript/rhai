@@ -1006,6 +1006,15 @@ fn can_fold_missing_property(engine: &Engine) -> bool {
     !engine.fail_on_invalid_map_property()
 }
 
+/// Is this [`Expr`] a variable or `this`, which a method call can change in place?
+///
+/// A block or `??` returns a copy of it, so they must not be replaced by the variable itself,
+/// e.g. `({ x }).pop()` leaves `x` alone but `x.pop()` does not.
+#[inline(always)]
+const fn is_variable_or_this(expr: &Expr) -> bool {
+    matches!(expr, Expr::Variable(..) | Expr::ThisPtr(..))
+}
+
 /// Optimize an [expression][Expr].
 fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
     // These keywords are handled specially
@@ -1020,7 +1029,8 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
     match expr {
         // {}
         Expr::Stmt(x) if x.is_empty() => { state.set_dirty(); *expr = Expr::Unit(x.position()) }
-        Expr::Stmt(x) if x.len() == 1 && matches!(x.statements()[0], Stmt::Expr(..)) && !x.statements()[0].is_block_dependent() => {
+        // { expr } -> expr
+        Expr::Stmt(x) if x.len() == 1 && matches!(x.statements()[0], Stmt::Expr(ref e) if !is_variable_or_this(e)) && !x.statements()[0].is_block_dependent() => {
             state.set_dirty();
             match x.take_statements().remove(0) {
                 Stmt::Expr(mut e) => {
@@ -1035,7 +1045,10 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             *x.statements_mut() = optimize_stmt_block(x.take_statements(), state, true, true, false);
 
             // { Stmt(Expr) } - promote
-            if let [ Stmt::Expr(e) ] = x.statements_mut().as_mut() { state.set_dirty(); *expr = e.take(); }
+            match x.statements_mut().as_mut() {
+                [ Stmt::Expr(e) ] if !is_variable_or_this(e) => { state.set_dirty(); *expr = e.take(); }
+                _ => ()
+            }
         }
         // ()?.rhs
         #[cfg(not(feature = "no_object"))]
@@ -1364,7 +1377,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             if x.is_empty() {
                 state.set_dirty();
                 *expr = Expr::Unit(start_pos);
-            } else if x.len() == 1 {
+            } else if x.len() == 1 && !is_variable_or_this(&x[0]) {
                 state.set_dirty();
                 *expr = x[0].take();
             }
