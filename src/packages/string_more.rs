@@ -1224,6 +1224,7 @@ mod string_functions {
         if string.is_empty() {
             return;
         }
+
         *string = string
             .replace(find_string, &substitute_character.to_string())
             .into();
@@ -1248,6 +1249,7 @@ mod string_functions {
         if string.is_empty() {
             return;
         }
+
         *string = string
             .replace(&find_character.to_string(), substitute_string)
             .into();
@@ -1272,6 +1274,7 @@ mod string_functions {
         if string.is_empty() {
             return;
         }
+
         *string = string
             .replace(
                 &find_character.to_string(),
