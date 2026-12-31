@@ -567,7 +567,14 @@ fn test_optimizer_missing_map_property() {
     for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
         engine.set_optimization_level(level);
 
-        for script in ["#{a: 1}.b", r#"#{a: 1}["b"]"#, "const M = #{a: 1}; M.b", r#"const M = #{a: 1}; M["b"]"#] {
+        for script in [
+            "#{a: 1}.b",
+            "const M = #{a: 1}; M.b",
+            #[cfg(not(feature = "no_index"))]
+            r#"#{a: 1}["b"]"#,
+            #[cfg(not(feature = "no_index"))]
+            r#"const M = #{a: 1}; M["b"]"#,
+        ] {
             assert!(matches!(*engine.eval::<INT>(script).unwrap_err(), EvalAltResult::ErrorPropertyNotFound(..)), "{level:?}: {script}");
         }
 
