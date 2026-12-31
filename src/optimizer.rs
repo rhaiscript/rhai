@@ -446,8 +446,19 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
 
         // expr op= expr
         Stmt::Assignment(x, ..) => {
-            if !is_variable_access(&x.1.lhs, false) {
-                optimize_expr(&mut x.1.lhs, state, false);
+            match x.1.lhs {
+                // Never replace a property of a constant map with its value here,
+                // as the error needs the name of the constant.
+                #[cfg(not(feature = "no_object"))]
+                Expr::Dot(ref mut y, ..) if matches!(y.lhs, Expr::Variable(..)) => {
+                    optimize_expr(&mut y.rhs, state, true);
+                }
+                #[cfg(not(feature = "no_index"))]
+                Expr::Index(ref mut y, ..) if matches!(y.lhs, Expr::Variable(..)) => {
+                    optimize_expr(&mut y.rhs, state, true);
+                }
+                ref mut lhs if !is_variable_access(lhs, false) => optimize_expr(lhs, state, false),
+                _ => (),
             }
             optimize_expr(&mut x.1.rhs, state, false);
         }
