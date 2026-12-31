@@ -582,7 +582,7 @@ fn test_optimizer_missing_map_property() {
     }
 }
 
-// `x = x + expr` can only turn into `x += expr` when `expr` leaves `x` alone
+// `x = x + expr` must not turn into `x += expr`, which reads `x` after `expr`
 #[test]
 fn test_optimizer_op_assignment_order() {
     let mut engine = Engine::new();
@@ -612,5 +612,9 @@ fn test_optimizer_op_assignment_order() {
         ] {
             assert_eq!(engine.eval::<INT>(script).unwrap(), expected, "{level:?}: {script}");
         }
+
+        // `+=` pushes onto an array, `+` only concatenates
+        #[cfg(not(feature = "no_index"))]
+        assert!(engine.run("let x = [1]; x = x + 2;").is_err(), "{level:?}");
     }
 }

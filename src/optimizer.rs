@@ -2,8 +2,7 @@
 #![cfg(not(feature = "no_optimize"))]
 
 use crate::ast::{
-    ASTFlags, ASTNode, Expr, FlowControl, OpAssignment, Stmt, StmtBlock, StmtBlockContainer,
-    SwitchCasesCollection,
+    ASTFlags, Expr, FlowControl, Stmt, StmtBlock, StmtBlockContainer, SwitchCasesCollection,
 };
 use crate::engine::{
     KEYWORD_DEBUG, KEYWORD_EVAL, KEYWORD_FN_PTR, KEYWORD_FN_PTR_CURRY, KEYWORD_PRINT,
@@ -46,9 +45,6 @@ struct OptimizerState<'a> {
     is_dirty: bool,
     /// Stack of variables/constants for constants propagation and strict variables checking.
     variables: Vec<(ImmutableString, Option<Cow<'a, Dynamic>>)>,
-    /// Names of variables captured by closures, which any function call may change.
-    #[cfg(not(feature = "no_closure"))]
-    shared_variables: Vec<ImmutableString>,
     /// Activate constants propagation?
     propagate_constants: bool,
     /// [`Engine`] instance for eager function evaluation.
@@ -83,8 +79,6 @@ impl<'a> OptimizerState<'a> {
         Self {
             is_dirty: false,
             variables: Vec::new(),
-            #[cfg(not(feature = "no_closure"))]
-            shared_variables: Vec::new(),
             propagate_constants: true,
             engine,
             scope,
@@ -128,39 +122,6 @@ impl<'a> OptimizerState<'a> {
             .rev()
             .find(|(n, _)| n == name)
             .and_then(|(_, value)| value.as_deref())
-    }
-    /// Can evaluating an expression change a variable?
-    #[must_use]
-    fn may_change_variable(&self, expr: &Expr, name: &str) -> bool {
-        #[cfg(not(feature = "no_closure"))]
-        let is_shared = self.shared_variables.iter().any(|n| n == name);
-        #[cfg(feature = "no_closure")]
-        let is_shared = false;
-
-        let mut has_access = false;
-        let mut has_statements = false;
-        let mut has_calls = false;
-
-        let completed = expr.walk(&mut Vec::new(), &mut |path| {
-            match path.last().unwrap() {
-                ASTNode::Stmt(..) => has_statements = true,
-                // Custom syntax has access to the entire scope
-                #[cfg(not(feature = "no_custom_syntax"))]
-                ASTNode::Expr(Expr::Custom(..)) => return false,
-                // So do these function calls
-                ASTNode::Expr(Expr::FnCall(x, ..))
-                    if x.capture_parent_scope || x.name == KEYWORD_EVAL =>
-                {
-                    return false
-                }
-                ASTNode::Expr(Expr::FnCall(x, ..)) => has_calls |= !x.is_operator_call(),
-                ASTNode::Expr(Expr::MethodCall(..)) => has_calls = true,
-                ASTNode::Expr(x) => has_access |= x.get_variable_name(true) == Some(name),
-            }
-            true
-        });
-
-        !completed || (has_access && (has_statements || has_calls)) || (is_shared && has_calls)
     }
     /// Call a registered function
     #[inline]
@@ -450,45 +411,10 @@ fn is_hashable_constant(expr: &Expr) -> bool {
 
 /// Optimize a [statement][Stmt].
 fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: bool) {
-    #[inline(always)]
-    #[must_use]
-    fn is_variable_access(expr: &Expr, _non_qualified: bool) -> bool {
-        match expr {
-            #[cfg(not(feature = "no_module"))]
-            Expr::Variable(x, ..) if _non_qualified && !x.2.is_empty() => false,
-            Expr::Variable(..) => true,
-            _ => false,
-        }
-    }
-
     match stmt {
-        // var = var op expr => var op= expr
-        //
-        // `var` is read before `expr` in the former but after it in the latter, so `expr` must not
-        // change `var`, e.g. `x = x + x.pop()`.
-        Stmt::Assignment(x, ..)
-            if !x.0.is_op_assignment()
-                && is_variable_access(&x.1.lhs, true)
-                && matches!(&x.1.rhs, Expr::FnCall(x2, ..)
-                        if Token::lookup_symbol_from_syntax(&x2.name).map_or(false, |t| t.has_op_assignment())
-                        && x2.args.len() == 2
-                        && x2.args[0].get_variable_name(true) == x.1.lhs.get_variable_name(true)
-                        && !state.may_change_variable(&x2.args[1], x.1.lhs.get_variable_name(true).unwrap())
-                ) =>
-        {
-            match x.1.rhs {
-                Expr::FnCall(ref mut x2, pos) => {
-                    state.set_dirty();
-                    x.0 = OpAssignment::new_op_assignment_from_base(&x2.name, pos);
-                    x.1.rhs = x2.args[1].take();
-                }
-                ref expr => unreachable!("Expr::FnCall expected but gets {:?}", expr),
-            }
-        }
-
         // expr op= expr
         Stmt::Assignment(x, ..) => {
-            if !is_variable_access(&x.1.lhs, false) {
+            if !matches!(x.1.lhs, Expr::Variable(..)) {
                 optimize_expr(&mut x.1.lhs, state, false);
             }
             optimize_expr(&mut x.1.rhs, state, false);
@@ -1621,30 +1547,6 @@ impl Engine {
                     },
                 );
             });
-
-        // Find all variables that are captured, or already shared in the scope
-        #[cfg(not(feature = "no_closure"))]
-        {
-            let shared = state
-                .scope
-                .into_iter()
-                .flat_map(Scope::iter_inner)
-                .filter(|(.., value)| value.is_shared())
-                .map(|(name, ..)| name.clone())
-                .collect();
-            state.shared_variables = shared;
-
-            let path = &mut Vec::new();
-            for stmt in &statements {
-                stmt.walk(path, &mut |path| {
-                    if let Some(ASTNode::Stmt(Stmt::Share(x))) = path.last() {
-                        let names = x.iter().map(|(var, ..)| var.name.clone());
-                        state.shared_variables.extend(names);
-                    }
-                    true
-                });
-            }
-        }
 
         // Add extra variables (e.g. function parameters) which shadow everything above
         extras.iter().for_each(|(name, value)| {
