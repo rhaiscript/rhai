@@ -1,8 +1,6 @@
 //! Module defining script expressions.
 
 use super::{ASTFlags, ASTNode, Stmt, StmtBlock};
-#[cfg(not(feature = "no_optimize"))]
-use crate::engine::KEYWORD_EVAL;
 use crate::engine::KEYWORD_FN_PTR;
 use crate::eval::GlobalRuntimeState;
 use crate::func::FnCallHashes;
@@ -502,19 +500,19 @@ impl Expr {
             _ => None,
         }
     }
-    /// Does this expression tree refer to a variable by name?
+    /// Is it certain that evaluating this expression neither reads nor changes a variable?
     ///
-    /// Also returns `true` when it contains something that can access the entire scope, i.e.
-    /// `eval`, a function call that captures the parent scope or custom syntax.
-    ///
-    /// Shadowing is not considered, so a different variable with the same name also counts.
+    /// Returns `false` when in doubt. Except for operators, any function call may run a closure
+    /// that has captured the variable, so an expression containing one never passes. Neither does
+    /// one containing custom syntax, or a different variable with the same name.
     #[cfg(not(feature = "no_optimize"))]
     #[must_use]
-    pub(crate) fn references_variable(&self, name: &str) -> bool {
-        !self.walk(&mut Vec::new(), &mut |path| match path.last().unwrap() {
+    pub(crate) fn does_not_use_var(&self, name: &str) -> bool {
+        self.walk(&mut Vec::new(), &mut |path| match path.last().unwrap() {
             ASTNode::Expr(Self::FnCall(x, ..)) | ASTNode::Stmt(Stmt::FnCall(x, ..)) => {
-                !x.capture_parent_scope && x.name != KEYWORD_EVAL
+                x.is_operator_call()
             }
+            ASTNode::Expr(Self::MethodCall(..)) => false,
             #[cfg(not(feature = "no_custom_syntax"))]
             ASTNode::Expr(Self::Custom(..)) => false,
             ASTNode::Expr(x) => x.get_variable_name(true) != Some(name),

@@ -622,3 +622,27 @@ fn test_optimizer_op_assignment_order() {
         }
     }
 }
+
+// The closure that captures `x` is in another script, so it is unknown when this one is optimized
+#[test]
+#[cfg(not(feature = "no_closure"))]
+#[cfg(not(feature = "no_object"))]
+fn test_optimizer_op_assignment_captured_in_another_script() {
+    let mut engine = Engine::new();
+
+    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+        engine.set_optimization_level(level);
+
+        for call in ["f.call()", "m.f()"] {
+            let mut scope = Scope::new();
+            scope.push("x", 1 as INT);
+
+            engine.run_with_scope(&mut scope, "let f = || { x += 10; 2 }; let m = #{ f: f };").unwrap();
+            // Compiled without the scope
+            let ast = engine.compile(format!("x = x + {call}; x")).unwrap();
+            let result = engine.eval_ast_with_scope::<INT>(&mut scope, &ast).unwrap();
+
+            assert_eq!(result, 3, "{level:?}: {call}");
+        }
+    }
+}

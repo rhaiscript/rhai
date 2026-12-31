@@ -1,8 +1,6 @@
 //! Module implementing the [`AST`] optimizer.
 #![cfg(not(feature = "no_optimize"))]
 
-#[cfg(not(feature = "no_closure"))]
-use crate::ast::ASTNode;
 use crate::ast::{
     ASTFlags, Expr, FlowControl, OpAssignment, Stmt, StmtBlock, StmtBlockContainer,
     SwitchCasesCollection,
@@ -48,9 +46,6 @@ struct OptimizerState<'a> {
     is_dirty: bool,
     /// Stack of variables/constants for constants propagation and strict variables checking.
     variables: Vec<(ImmutableString, Option<Cow<'a, Dynamic>>)>,
-    /// Names of variables captured by closures, which any function call may change.
-    #[cfg(not(feature = "no_closure"))]
-    shared_variables: Vec<ImmutableString>,
     /// Activate constants propagation?
     propagate_constants: bool,
     /// [`Engine`] instance for eager function evaluation.
@@ -85,8 +80,6 @@ impl<'a> OptimizerState<'a> {
         Self {
             is_dirty: false,
             variables: Vec::new(),
-            #[cfg(not(feature = "no_closure"))]
-            shared_variables: Vec::new(),
             propagate_constants: true,
             engine,
             scope,
@@ -130,25 +123,6 @@ impl<'a> OptimizerState<'a> {
             .rev()
             .find(|(n, _)| n == name)
             .and_then(|(_, value)| value.as_deref())
-    }
-    /// Can evaluating an expression change a variable?
-    #[must_use]
-    fn may_change_variable(&self, expr: &Expr, name: &str) -> bool {
-        // A variable captured by a closure may be changed by any function call
-        #[cfg(not(feature = "no_closure"))]
-        if self.shared_variables.iter().any(|n| n == name)
-            && !expr.walk(&mut Vec::new(), &mut |path| match path.last().unwrap() {
-                ASTNode::Expr(Expr::FnCall(x, ..)) | ASTNode::Stmt(Stmt::FnCall(x, ..)) => {
-                    x.is_operator_call()
-                }
-                ASTNode::Expr(Expr::MethodCall(..)) => false,
-                _ => true,
-            })
-        {
-            return true;
-        }
-
-        expr.references_variable(name)
     }
     /// Call a registered function
     #[inline]
@@ -453,7 +427,7 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
         // var = var op expr => var op= expr
         //
         // `var` is read before `expr` in the former but after it in the latter, so `expr` must not
-        // change `var`, e.g. `x = x + x.pop()`.
+        // be able to change `var`, e.g. `x = x + x.pop()`.
         Stmt::Assignment(x, ..)
             if !x.0.is_op_assignment()
                 && is_variable_access(&x.1.lhs, true)
@@ -461,7 +435,7 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
                         if Token::lookup_symbol_from_syntax(&x2.name).map_or(false, |t| t.has_op_assignment())
                         && x2.args.len() == 2
                         && x2.args[0].get_variable_name(true) == x.1.lhs.get_variable_name(true)
-                        && !state.may_change_variable(&x2.args[1], x.1.lhs.get_variable_name(true).unwrap())
+                        && x2.args[1].does_not_use_var(x.1.lhs.get_variable_name(true).unwrap())
                 ) =>
         {
             match x.1.rhs {
@@ -1620,30 +1594,6 @@ impl Engine {
                     },
                 );
             });
-
-        // Find all variables that are captured, or already shared in the scope
-        #[cfg(not(feature = "no_closure"))]
-        {
-            let shared = state
-                .scope
-                .into_iter()
-                .flat_map(Scope::iter_inner)
-                .filter(|(.., value)| value.is_shared())
-                .map(|(name, ..)| name.clone())
-                .collect();
-            state.shared_variables = shared;
-
-            let path = &mut Vec::new();
-            for stmt in &statements {
-                stmt.walk(path, &mut |path| {
-                    if let Some(ASTNode::Stmt(Stmt::Share(x))) = path.last() {
-                        let names = x.iter().map(|(var, ..)| var.name.clone());
-                        state.shared_variables.extend(names);
-                    }
-                    true
-                });
-            }
-        }
 
         // Add extra variables (e.g. function parameters) which shadow everything above
         extras.iter().for_each(|(name, value)| {
