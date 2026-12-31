@@ -952,15 +952,12 @@ pub fn get_builtin_op_assignment_fn(op: &Token, x: &Dynamic, y: &Dynamic) -> Opt
                     // check the size the array will have, before growing it
                     #[cfg(not(feature = "unchecked"))]
                     {
-                        let ctx = _ctx.unwrap();
-                        let engine = ctx.engine();
-
-                        if engine.has_data_size_limit() {
+                        if _ctx.as_ref().unwrap().engine().has_data_size_limit() {
                             let (a1, m1, s1) =
                                 crate::eval::calc_array_sizes(&args[0].as_array_ref().unwrap());
                             let (a2, m2, s2) = crate::eval::calc_array_sizes(&x);
 
-                            engine.throw_on_size((a1 + a2, m1 + m2, s1 + s2))?;
+                            _ctx.unwrap().engine().throw_on_size((a1 + a2, m1 + m2, s1 + s2))?;
                         }
                     }
 
