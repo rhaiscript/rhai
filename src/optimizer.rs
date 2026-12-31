@@ -1413,7 +1413,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
         // otherwise the closure gets a copy of its value that can be modified.
         #[cfg(not(feature = "no_closure"))]
         Expr::FnCall(x, ..) if x.name == KEYWORD_FN_PTR_CURRY
-                                && matches!(x.args[0], Expr::DynamicConstant(ref v, ..) if v.read_lock::<FnPtr>().map_or(false, |f| f.is_anonymous()))
+                                && matches!(x.args.first(), Some(Expr::DynamicConstant(v, ..)) if v.read_lock::<FnPtr>().map_or(false, |f| f.is_anonymous()))
         => {
             x.args.iter_mut().skip(1)
                 .filter(|arg_expr| !matches!(arg_expr, Expr::Variable(v, ..) if v.0.is_some()))
