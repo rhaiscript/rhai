@@ -32,7 +32,7 @@ Bug fixes
 * In Rhai Grain, a dispatched op-assignment (e.g. `s += [s]`) now checks `max_string_size` against the mutated target, as the AST walker does, instead of letting the value grow past the limit (thanks [`@gofursp`](https://github.com/gofursp) [`#1317`](https://github.com/rhaiscript/rhai/pull/1317)).
 * The optimizer no longer turns `x = x + expr` into `x += expr` when `expr` uses `x`, which gave a different result if it changes `x` (e.g. `x = x + [x.pop()]`). A change made by a closure that has captured `x` is only detected when `expr` runs it with `call` (thanks [`@AyazAI`](https://github.com/AyazAI) [`#1325`](https://github.com/rhaiscript/rhai/pull/1325)).
 * Assigning to a property of a constant object map (e.g. `const x = #{a: 1}; x.a = 2`) now gives the name of the constant in the error, instead of `Cannot modify constant` without a name (thanks [`@menttii`](https://github.com/menttii) [`#1321`](https://github.com/rhaiscript/rhai/pull/1321)).
-* The optimizer no longer replaces a block or `??` by the variable that it returns, which made a method change the variable instead of a copy (e.g. `({ x }).pop()`, `(() ?? x).pop()` or `push({ x }, 1)`).
+* The optimizer no longer replaces a block or `??` by the variable that it returns, which made a method change the variable instead of a copy (e.g. `({ x }).pop()`, `(() ?? x).pop()` or `push({ x }, 1)`) (thanks [`@irvanmhndra`](https://github.com/irvanmhndra) [`#1330`](https://github.com/rhaiscript/rhai/pull/1330)).
 
 Enhancements
 ------------
