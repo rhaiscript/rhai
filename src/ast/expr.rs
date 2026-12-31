@@ -2,6 +2,8 @@
 
 use super::{ASTFlags, ASTNode, Stmt, StmtBlock};
 use crate::engine::KEYWORD_FN_PTR;
+#[cfg(not(feature = "no_optimize"))]
+use crate::engine::{KEYWORD_EVAL, KEYWORD_FN_PTR_CALL};
 use crate::eval::GlobalRuntimeState;
 use crate::func::FnCallHashes;
 use crate::types::{dynamic::Union, Ident, Token};
@@ -499,6 +501,33 @@ impl Expr {
             Self::Variable(x, ..) => Some(&x.1),
             _ => None,
         }
+    }
+    /// Does this expression tree never use a variable by name?
+    ///
+    /// Returns `false` when in doubt, i.e. also when there is a different variable with the same
+    /// name, or something that can access the entire scope: `eval`, a function call that captures
+    /// the parent scope (`foo!()`) or custom syntax. The same goes for `call`, because the closure
+    /// it runs may have captured the variable.
+    ///
+    /// # Closures
+    ///
+    /// This only looks at the expression itself. A function or method other than `call` may still
+    /// use the variable when it runs a closure that has captured it, e.g. `foo(f)` or `map.f()`.
+    #[cfg(not(feature = "no_optimize"))]
+    #[must_use]
+    pub(crate) fn does_not_use_var(&self, name: &str) -> bool {
+        self.walk(&mut Vec::new(), &mut |path| match path.last().unwrap() {
+            ASTNode::Expr(Self::FnCall(x, ..)) | ASTNode::Stmt(Stmt::FnCall(x, ..)) => {
+                !x.capture_parent_scope && x.name != KEYWORD_EVAL && x.name != KEYWORD_FN_PTR_CALL
+            }
+            ASTNode::Expr(Self::MethodCall(x, ..)) => x.name != KEYWORD_FN_PTR_CALL,
+            #[cfg(not(feature = "no_custom_syntax"))]
+            ASTNode::Expr(Self::Custom(..)) => false,
+            ASTNode::Expr(x) => x.get_variable_name(true) != Some(name),
+            #[cfg(not(feature = "no_closure"))]
+            ASTNode::Stmt(Stmt::Share(x)) => x.iter().all(|(var, ..)| var.name != name),
+            ASTNode::Stmt(..) => true,
+        })
     }
     /// Get the [options][ASTFlags] of the expression.
     #[inline]
