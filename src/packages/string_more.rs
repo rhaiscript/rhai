@@ -9,6 +9,41 @@ use std::{convert::TryFrom, mem};
 
 use super::string_basic::{print_with_func, FUNC_TO_STRING};
 
+/// Raise `ErrorDataTooLarge` before `replace` allocates a result that
+/// would exceed `max_string_size`. The post-call size check runs only
+/// after the full replacement string has been allocated, so a script
+/// with both inputs inside the limit could still force an allocation
+/// far beyond it (occurrences multiplied by the substitute length).
+fn check_replace_size(
+    ctx: &NativeCallContext,
+    string_len: usize,
+    occurrences: usize,
+    find_len: usize,
+    substitute_len: usize,
+) -> RhaiResultOf<()> {
+    #[cfg(not(feature = "unchecked"))]
+    {
+        let max = ctx.engine().max_string_size();
+        if max > 0 {
+            let output_len = occurrences.checked_mul(substitute_len).and_then(|added| {
+                string_len
+                    .checked_sub(occurrences.saturating_mul(find_len))
+                    .and_then(|kept| kept.checked_add(added))
+            });
+            if output_len.map_or(true, |len| len > max) {
+                return Err(crate::ERR::ErrorDataTooLarge(
+                    "Length of string".to_string(),
+                    crate::Position::NONE,
+                )
+                .into());
+            }
+        }
+    }
+    #[cfg(feature = "unchecked")]
+    let _ = (ctx, string_len, occurrences, find_len, substitute_len);
+    Ok(())
+}
+
 def_package! {
     /// Package of additional string utilities over [`BasicStringPackage`][super::BasicStringPackage]
     pub MoreStringPackage(lib) {
@@ -1164,13 +1199,27 @@ mod string_functions {
     ///
     /// print(text);        // prints "hey, world! hey, foobar!"
     /// ```
-    #[rhai_fn(name = "replace")]
-    pub fn replace(string: &mut ImmutableString, find_string: &str, substitute_string: &str) {
+    #[rhai_fn(name = "replace", return_raw)]
+    pub fn replace(
+        ctx: NativeCallContext,
+        string: &mut ImmutableString,
+        find_string: &str,
+        substitute_string: &str,
+    ) -> RhaiResultOf<()> {
         if string.is_empty() {
-            return;
+            return Ok(());
         }
 
+        super::check_replace_size(
+            &ctx,
+            string.len(),
+            string.matches(find_string).count(),
+            find_string.len(),
+            substitute_string.len(),
+        )?;
+
         *string = string.replace(find_string, substitute_string).into();
+        Ok(())
     }
     /// Replace all occurrences of the specified sub-string in the string with the specified character.
     ///
@@ -1183,19 +1232,29 @@ mod string_functions {
     ///
     /// print(text);        // prints "*, world! *, foobar!"
     /// ```
-    #[rhai_fn(name = "replace")]
+    #[rhai_fn(name = "replace", return_raw)]
     pub fn replace_string_with_char(
+        ctx: NativeCallContext,
         string: &mut ImmutableString,
         find_string: &str,
         substitute_character: char,
-    ) {
+    ) -> RhaiResultOf<()> {
         if string.is_empty() {
-            return;
+            return Ok(());
         }
+
+        super::check_replace_size(
+            &ctx,
+            string.len(),
+            string.matches(find_string).count(),
+            find_string.len(),
+            substitute_character.len_utf8(),
+        )?;
 
         *string = string
             .replace(find_string, &substitute_character.to_string())
             .into();
+        Ok(())
     }
     /// Replace all occurrences of the specified character in the string with another string.
     ///
@@ -1208,19 +1267,29 @@ mod string_functions {
     ///
     /// print(text);        // prints "he(^)(^)o, wor(^)d! he(^)(^)o, foobar!"
     /// ```
-    #[rhai_fn(name = "replace")]
+    #[rhai_fn(name = "replace", return_raw)]
     pub fn replace_char_with_string(
+        ctx: NativeCallContext,
         string: &mut ImmutableString,
         find_character: char,
         substitute_string: &str,
-    ) {
+    ) -> RhaiResultOf<()> {
         if string.is_empty() {
-            return;
+            return Ok(());
         }
+
+        super::check_replace_size(
+            &ctx,
+            string.len(),
+            string.matches(find_character).count(),
+            find_character.len_utf8(),
+            substitute_string.len(),
+        )?;
 
         *string = string
             .replace(&find_character.to_string(), substitute_string)
             .into();
+        Ok(())
     }
     /// Replace all occurrences of the specified character in the string with another character.
     ///
@@ -1233,15 +1302,24 @@ mod string_functions {
     ///
     /// print(text);        // prints "he**o, wor*d! he**o, foobar!"
     /// ```
-    #[rhai_fn(name = "replace")]
+    #[rhai_fn(name = "replace", return_raw)]
     pub fn replace_char(
+        ctx: NativeCallContext,
         string: &mut ImmutableString,
         find_character: char,
         substitute_character: char,
-    ) {
+    ) -> RhaiResultOf<()> {
         if string.is_empty() {
-            return;
+            return Ok(());
         }
+
+        super::check_replace_size(
+            &ctx,
+            string.len(),
+            string.matches(find_character).count(),
+            find_character.len_utf8(),
+            substitute_character.len_utf8(),
+        )?;
 
         *string = string
             .replace(
@@ -1249,6 +1327,7 @@ mod string_functions {
                 &substitute_character.to_string(),
             )
             .into();
+        Ok(())
     }
 
     /// Pad the string to at least the specified number of characters with the specified `character`.
