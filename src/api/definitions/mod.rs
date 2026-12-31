@@ -535,14 +535,16 @@ impl FuncMetadata {
 /// Associated generic types are also rewritten into regular generic type parameters.
 #[must_use]
 fn def_type_name<'a>(ty: &'a str, engine: &'a Engine) -> Cow<'a, str> {
-    let ty = engine.format_param_type(ty).replace("crate::", "");
+    // Unwrap the result of a fallible function first, so that its value type is mapped below
+    let ty = ty.trim();
+    let ty = result_value_type(ty).unwrap_or(ty);
+    let ty = engine.format_param_type(ty);
     let ty = ty.strip_prefix("&mut").unwrap_or(&*ty).trim();
-    let ty = ty.split("::").last().unwrap();
+    let ty = strip_paths(ty);
 
-    let ty = ty
-        .strip_prefix("RhaiResultOf<")
-        .and_then(|s| s.strip_suffix('>'))
-        .map_or(ty, str::trim);
+    if ty.is_empty() {
+        return "()".into();
+    }
 
     let ty = ty
         .replace("Iterator<Item=", "Iterator<")
@@ -571,6 +573,37 @@ fn def_type_name<'a>(ty: &'a str, engine: &'a Engine) -> Cow<'a, str> {
     let ty = ty.replace(type_name::<FnPtr>(), "FnPtr");
 
     ty.into()
+}
+
+/// The `T` in `RhaiResultOf<T>` or `Result<T, Box<EvalAltResult>>`, with or without paths.
+fn result_value_type(ty: &str) -> Option<&str> {
+    let (name, args) = ty.split_once('<')?;
+    let args = args.strip_suffix('>')?;
+
+    match name.rsplit("::").next()? {
+        "RhaiResultOf" => Some(args.trim()),
+        "Result" => {
+            let (value, error) = args.rsplit_once(',')?;
+            error
+                .trim_end()
+                .ends_with("EvalAltResult>")
+                .then(|| value.trim())
+        }
+        _ => None,
+    }
+}
+
+/// Remove the module path in front of every type name, including those of type parameters.
+fn strip_paths(ty: &str) -> String {
+    let mut result = String::new();
+    let mut rest = ty;
+
+    while let Some((path, tail)) = rest.split_once("::") {
+        result.push_str(path.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_'));
+        rest = tail;
+    }
+
+    result + rest
 }
 
 impl Scope<'_> {
