@@ -1261,8 +1261,21 @@ impl Engine {
                 if settings.has_flag(ParseSettingFlags::DISALLOW_STATEMENTS_IN_BLOCKS) {
                     (self.parse_expr(state, settings)?, true)
                 } else {
+                    // The statement runs in its own scope, even without braces
+                    let prev_frame_pointer = state.frame_pointer;
+                    state.frame_pointer = state.stack.len();
+
+                    #[cfg(not(feature = "no_module"))]
+                    let orig_imports_len = state.imports.len();
+
                     let stmt = self.parse_stmt(state, settings)?;
                     let need_comma = !stmt.is_self_terminated();
+
+                    state.stack.rewind(state.frame_pointer);
+                    state.frame_pointer = prev_frame_pointer;
+
+                    #[cfg(not(feature = "no_module"))]
+                    state.imports.truncate(orig_imports_len);
 
                     let stmt_block: StmtBlock = stmt.into();
                     (Expr::Stmt(stmt_block.into()), need_comma)

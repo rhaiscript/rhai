@@ -32,6 +32,7 @@ Bug fixes
 * In Rhai Grain, a dispatched op-assignment (e.g. `s += [s]`) now checks `max_string_size` against the mutated target, as the AST walker does, instead of letting the value grow past the limit (thanks [`@gofursp`](https://github.com/gofursp) [`#1317`](https://github.com/rhaiscript/rhai/pull/1317)).
 * The optimizer no longer turns `x = x + expr` into `x += expr` when `expr` uses `x`, which gave a different result if it changes `x` (e.g. `x = x + [x.pop()]`). A change made by a closure that has captured `x` is only detected when `expr` runs it with `call` (thanks [`@AyazAI`](https://github.com/AyazAI) [`#1325`](https://github.com/rhaiscript/rhai/pull/1325)).
 * Assigning to a property of a constant object map (e.g. `const x = #{a: 1}; x.a = 2`) now gives the name of the constant in the error, instead of `Cannot modify constant` without a name (thanks [`@menttii`](https://github.com/menttii) [`#1321`](https://github.com/rhaiscript/rhai/pull/1321)).
+* A variable, constant or import declared in a `switch` case without braces (e.g. `switch x { 1 => let y = 5, _ => 0 }`) is now local to that case. It used to shift the variables and modules looked up after it, so the script could silently read the wrong one or panic (thanks [`@LeonManuel0705`](https://github.com/LeonManuel0705) [`#1328`](https://github.com/rhaiscript/rhai/pull/1328)).
 
 Enhancements
 ------------
