@@ -1,5 +1,5 @@
 #![cfg(not(feature = "no_object"))]
-use rhai::{CustomType, Engine, EvalAltResult, Position, TypeBuilder, INT};
+use rhai::{CustomType, Engine, EvalAltResult, ImmutableString, Position, TypeBuilder, INT};
 use std::cmp::Ordering;
 
 #[test]
@@ -222,6 +222,39 @@ fn test_build_type_macro() {
             maybe: Some(true),
         }
     );
+}
+
+#[test]
+fn test_build_type_macro_option_string() {
+    #[derive(Debug, Clone, Default, Eq, PartialEq, CustomType)]
+    struct Foo {
+        name: Option<String>,
+        nick: Option<ImmutableString>,
+    }
+
+    let mut engine = Engine::new();
+    engine.build_type::<Foo>().register_fn("new_foo", Foo::default);
+
+    let foo = engine.eval::<Foo>(r#"let foo = new_foo(); foo.name = "hello"; foo.nick = "world"; foo"#).unwrap();
+    assert_eq!(foo.name.as_deref(), Some("hello"));
+    assert_eq!(foo.nick.as_deref(), Some("world"));
+
+    assert_eq!(engine.eval::<String>(r#"let foo = new_foo(); foo.name = "hello"; foo.name"#).unwrap(), "hello");
+    assert_eq!(engine.eval::<Foo>(r#"let foo = new_foo(); foo.name = "hello"; foo.name = (); foo"#).unwrap(), Foo::default());
+
+    // The setter only gets a copy of a string that is still in use
+    #[cfg(not(feature = "no_closure"))]
+    assert_eq!(
+        engine
+            .eval::<String>(r#"let s = "hello"; let f = || s; let foo = new_foo(); foo.name = s; s += "!"; foo.name + s"#)
+            .unwrap(),
+        "hellohello!"
+    );
+
+    assert!(matches!(
+        *engine.eval::<Foo>("let foo = new_foo(); foo.name = 42; foo").unwrap_err(),
+        EvalAltResult::ErrorMismatchDataType(expected, actual, ..) if expected == "String" && actual == engine.map_type_name(std::any::type_name::<INT>())
+    ));
 }
 
 #[test]
