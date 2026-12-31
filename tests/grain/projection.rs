@@ -97,9 +97,6 @@ fn encoded_size(node: &ASTNode) -> (&'static str, usize) {
 
             // StoreLocal + slot.
             Stmt::Var(..) => ("var decl", 2),
-            // Unpack, plus a StoreLocal and slot per variable.
-            #[cfg(not(all(feature = "no_index", feature = "no_object")))]
-            Stmt::Destructure(x, ..) => ("destructure", 5 + 3 * x.0.variables().len()),
             // Store, plus the operator when compound.
             Stmt::Assignment(..) => ("assignment", 3),
 

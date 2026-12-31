@@ -219,6 +219,8 @@ fn unsupported_kind(node: &ASTNode) -> Option<&'static str> {
             Stmt::Import(..) => "import",
             #[cfg(not(feature = "no_module"))]
             Stmt::Export(..) => "export",
+            #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+            Stmt::Destructure(..) => "destructuring",
             Stmt::FnCall(call, ..) if call.name == KEYWORD_EVAL => "eval",
             _ => return None,
         },

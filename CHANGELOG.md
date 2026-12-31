@@ -23,7 +23,7 @@ Bug fixes
 New features
 ------------
 
-* `let` and `const` can now take apart an array or an object map into several variables at once, e.g. `let [first, _, ...rest] = array;` or `const #{ name, age: years, ... } = person;`. Without `...`, the value must have exactly that shape. `prop?` allows a missing property. Patterns can be nested, see [`#684`](https://github.com/rhaiscript/rhai/issues/684) (thanks [`@taranjotbuilds`](https://github.com/taranjotbuilds) [`#1316`](https://github.com/rhaiscript/rhai/pull/1316)).
+* `let` and `const` can now take apart an array or an object map into several variables at once, e.g. `let [first, _, ...rest] = array;` or `const #{ name, age: years, ... } = person;`. Without `...`, the value must have exactly that shape. `prop?` allows a missing property. Patterns can be nested. Grain does not lower this yet and leaves it to the AST walker. See [`#684`](https://github.com/rhaiscript/rhai/issues/684) (thanks [`@taranjotbuilds`](https://github.com/taranjotbuilds) [`#1316`](https://github.com/rhaiscript/rhai/pull/1316)).
 
 Enhancements
 ------------

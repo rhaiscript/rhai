@@ -13,6 +13,7 @@ mod indexing;
 mod stmt;
 mod switch;
 mod target;
+#[cfg(not(feature = "no_ast"))]
 mod unpack;
 
 pub use cache::Caches;

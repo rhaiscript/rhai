@@ -1,6 +1,5 @@
 //! Module defining functions for unpacking the value of a destructuring `let` or `const`.
 #![cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
-#![cfg(any(not(feature = "no_ast"), feature = "grain"))]
 
 use crate::{Dynamic, Engine, Position, RhaiResultOf, StaticVec, ERR};
 #[cfg(feature = "no_std")]
@@ -13,7 +12,7 @@ impl Engine {
     ///
     /// `rest` is where the `...` sits, and whether the items there are kept (as one array).
     #[cfg(not(feature = "no_index"))]
-    pub(crate) fn unpack_array(
+    pub(super) fn unpack_array(
         &self,
         value: Dynamic,
         count: usize,
@@ -56,7 +55,7 @@ impl Engine {
     /// If `keep_rest` is `true`, the properties not asked for come last, as one object map.
     /// Otherwise there cannot be any.
     #[cfg(not(feature = "no_object"))]
-    pub(crate) fn unpack_map<S: AsRef<str>>(
+    pub(super) fn unpack_map<S: AsRef<str>>(
         &self,
         value: Dynamic,
         properties: impl Iterator<Item = (S, bool)>,

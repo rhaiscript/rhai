@@ -78,36 +78,29 @@ impl Pattern {
     pub const fn is_nested(&self) -> bool {
         !matches!(self, Self::Skip(..) | Self::Variable(..))
     }
-    /// Get all the variables and `_`'s within this pattern, in source order.
+    /// Get all the variables within this pattern, in source order.
     #[must_use]
-    pub fn leaves(&self) -> StaticVec<&Self> {
-        let mut leaves = StaticVec::new_const();
-        self.collect_leaves(&mut leaves);
-        leaves
+    pub fn variables(&self) -> StaticVec<(&Ident, Option<NonZeroUsize>)> {
+        let mut variables = StaticVec::new_const();
+        self.collect_variables(&mut variables);
+        variables
     }
-    fn collect_leaves<'a>(&'a self, leaves: &mut StaticVec<&'a Self>) {
+    fn collect_variables<'a>(
+        &'a self,
+        variables: &mut StaticVec<(&'a Ident, Option<NonZeroUsize>)>,
+    ) {
         match self {
-            Self::Skip(..) | Self::Variable(..) => leaves.push(self),
+            Self::Skip(..) => (),
+            Self::Variable(ident, index) => variables.push((ident, *index)),
             #[cfg(not(feature = "no_index"))]
-            Self::Array(items, ..) => items.iter().for_each(|p| p.collect_leaves(leaves)),
+            Self::Array(items, ..) => items.iter().for_each(|p| p.collect_variables(variables)),
             #[cfg(not(feature = "no_object"))]
             Self::Map(items, rest, ..) => items
                 .iter()
                 .map(|p| &p.pattern)
                 .chain(rest.as_deref())
-                .for_each(|p| p.collect_leaves(leaves)),
+                .for_each(|p| p.collect_variables(variables)),
         }
-    }
-    /// Get all the variables within this pattern, in source order.
-    #[must_use]
-    pub fn variables(&self) -> StaticVec<(&Ident, Option<NonZeroUsize>)> {
-        self.leaves()
-            .into_iter()
-            .filter_map(|p| match p {
-                Self::Variable(ident, index) => Some((ident, *index)),
-                _ => None,
-            })
-            .collect()
     }
     /// Set the index of each variable within this pattern, in source order.
     pub(crate) fn set_indices(&mut self, f: &mut impl FnMut(&Ident) -> Option<NonZeroUsize>) {

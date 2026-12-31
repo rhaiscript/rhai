@@ -98,26 +98,6 @@ pub enum Receiver {
     This,
 }
 
-/// What [`Op::Unpack`] takes apart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unpacking {
-    /// An array with exactly as many items as asked for.
-    Array,
-    /// An array with at least as many items as asked for.
-    ArrayRest {
-        /// How many of the items come before the ones not asked for.
-        index: u16,
-        /// Whether those are pushed too, as one array.
-        keep: bool,
-    },
-    /// An object map, with the name of each property on top of the operand stack.
-    Map {
-        /// Whether the properties not asked for are pushed too, as one map.
-        /// If not, there cannot be any.
-        keep_rest: bool,
-    },
-}
-
 /// One VM instruction, as the compiler emits it and a disassembly shows it.
 ///
 /// [`Program`]: crate::grain::Program
@@ -660,55 +640,6 @@ pub enum Op {
     /// Keys ride on the operand stack as string constants. The completed map
     /// is checked against data-size limits, including template constants.
     MakeMap(u16),
-
-    /// Take the array or map that has `depth` values on top of it, and put its
-    /// items in its place.
-    ///
-    /// ## Purpose
-    ///
-    /// A destructuring `let` or `const`, the reverse of [`Op::MakeArray`] and
-    /// [`Op::MakeMap`].
-    ///
-    /// A nested pattern is another `Unpack` of one of the items, which is what
-    /// `depth` is for. Every array and map is taken apart before
-    /// [`Op::DeclareLocal`] sees any of the items, so nothing is declared if the
-    /// value does not match the pattern.
-    ///
-    /// ## Note
-    ///
-    /// The items are pushed in reverse, so they are popped in source order.
-    ///
-    /// For a map, the operand stack also holds `[k0, o0, .., k(count-1), o(count-1)]`
-    /// above everything else: each property name, and whether it can be missing.
-    /// They are popped first and do not count towards `depth`.
-    ///
-    /// ## Position
-    ///
-    /// Its table entry is the position of the pattern.
-    Unpack {
-        /// How many values sit on top of the one to take apart.
-        depth: u16,
-        /// How many items are asked for, not counting the rest.
-        count: u16,
-        /// What to take apart.
-        kind: Unpacking,
-    },
-    /// Look at the value that has `depth` values on top of it. If it is `()`,
-    /// put `count` `()`s in its place and jump to `target`.
-    ///
-    /// ## Purpose
-    ///
-    /// A nested pattern of an optional property: `#{ a?: [b, c] }`. When there is
-    /// nothing to take apart, `target` is after every [`Op::Unpack`] of the nested
-    /// pattern, and `count` is the number of values they would have left.
-    UnpackUnit {
-        /// How many values sit on top of the one to look at.
-        depth: u16,
-        /// How many `()`s to put in its place.
-        count: u16,
-        /// Where to jump to if it is `()`.
-        target: u32,
-    },
 
     /// Measure the value on top of the operand stack into the array or map
     /// literal being built, and raise
