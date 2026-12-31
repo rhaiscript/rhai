@@ -707,7 +707,10 @@ pub const CASES: &[Case] = &[
     // sees the root as it was — and cannot be holding it when the walk starts.
     case("index_expression_reads_the_root", "let a = [1, 2, 3]; a[a.len() - 1] = 9; a"),
     case("bitfield_assign", "let x = 0; x[2] = true; x"),
+    case("bitfield_nested_assign", "let x = 0; x[8..16][4..8] = 5; x"),
+    case("blob_byte_bit_assign", "let x = blob(3, 0); x[1][0] = true; x"),
     case("string_char_assign", r#"let s = "hello"; s[0] = 'H'; s"#),
+    case("string_slice_nested_assign", r#"let s = "hello world"; s[6..11][0] = 'W'; s"#),
     case("string_slice_read", r#"let s = "hello world"; s[0..5]"#),
     // The inclusive form is a different `TypeId` and a different pool tag, so
     // one does not cover the other. A string rather than an array, because

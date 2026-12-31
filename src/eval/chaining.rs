@@ -325,6 +325,11 @@ impl Engine {
                                 Ok((result, true)) if is_item_temp_val => {
                                     (Some(item.take_or_clone()), (result, true))
                                 }
+                                // A bit, a BLOB byte or part of a string is a copy, so write it back
+                                Ok((result, true)) => {
+                                    item.propagate_changed_value(idx_pos)?;
+                                    (None, (result, true))
+                                }
                                 Ok(result) => (None, result),
                                 Err(err) => return Err(err),
                             }
