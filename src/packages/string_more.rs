@@ -1164,13 +1164,45 @@ mod string_functions {
     ///
     /// print(text);        // prints "hey, world! hey, foobar!"
     /// ```
-    #[rhai_fn(name = "replace")]
-    pub fn replace(string: &mut ImmutableString, find_string: &str, substitute_string: &str) {
+
+    #[rhai_fn(name = "replace", return_raw)]
+    pub fn replace(
+        ctx: NativeCallContext,
+        string: &mut ImmutableString,
+        find_string: &str,
+        substitute_string: &str,
+    ) -> RhaiResultOf<()> {
         if string.is_empty() {
-            return;
+            return Ok(());
         }
 
+        // Check the size before allocating the result, so a huge
+            // replacement cannot be built only to be rejected afterwards.
+            #[cfg(not(feature = "unchecked"))]
+            {
+                let max = ctx.engine().max_string_size();
+                if max > 0 {
+                    let occurrences = string.matches(find_string).count();
+                    let output_len = occurrences
+                        .checked_mul(substitute_string.len())
+                        .and_then(|added| {
+                            string
+                                .len()
+                                .checked_sub(occurrences.saturating_mul(find_string.len()))
+                                .and_then(|kept| kept.checked_add(added))
+                        });
+                    if output_len.map_or(true, |len| len > max) {
+                        return Err(crate::ERR::ErrorDataTooLarge(
+                            "Length of string".to_string(),
+                            crate::Position::NONE,
+                        )
+                        .into());
+                    }
+                }
+            }
+
         *string = string.replace(find_string, substitute_string).into();
+        Ok(())
     }
     /// Replace all occurrences of the specified sub-string in the string with the specified character.
     ///

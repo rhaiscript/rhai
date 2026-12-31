@@ -7,9 +7,10 @@ Version 1.29.0
 Bug fixes
 ---------
 
-* Appending a character to a BLOB with `+=` now counts all its UTF-8 bytes towards `max_array_size` (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1326`](https://github.com/rhaiscript/rhai/pull/1326)).
 * Definition files no longer contain broken type names for generic types, such as `-> EvalAltResult>>` for a fallible function or `-> Point>` for a function returning `Vec<Point>`, and a function without a return value is now written as returning `()` (thanks [`@kamalbuilds`](https://github.com/kamalbuilds) [`#1323`](https://github.com/rhaiscript/rhai/pull/1323)).
 * Deserializing an array that is too long into a tuple, tuple struct or fixed-size Rust array with `serde` is now an error, instead of silently dropping the extra items (thanks [`@kamalbuilds`](https://github.com/kamalbuilds) [`#1324`](https://github.com/rhaiscript/rhai/pull/1324)).
+* String `replace` with a string substitute now checks `max_string_size` before allocating the result, so two inputs inside the limit cannot force an allocation far beyond it (thanks [`@Antoniarliando1`](https://github.com/Antoniarliando1) [`#1322`](https://github.com/rhaiscript/rhai/pull/1322)).
+* Appending a character to a BLOB with `+=` now counts all its UTF-8 bytes towards `max_array_size` (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1326`](https://github.com/rhaiscript/rhai/pull/1326)).
 * Appending an array with `+=` now checks the maximum array size before the array grows, instead of letting it exceed the limit (thanks [`@Writepro`](https://github.com/Writepro) [`#1318`](https://github.com/rhaiscript/rhai/pull/1318)).
 * Joining two characters with `+=` now checks `max_string_size` just like `+` (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1309`](https://github.com/rhaiscript/rhai/pull/1309)).
 * Rhai and Rhai Grain's `call_fn_with_options` now matches a typed function (if the `this` pointer is bound) before falling back to an untyped function ([`@1302`](https://github.com/rhaiscript/rhai/pull/1302)).
