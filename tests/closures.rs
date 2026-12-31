@@ -562,3 +562,43 @@ fn test_closures_callback() {
 
     assert_eq!(cb.run(21).unwrap(), 42);
 }
+
+#[test]
+#[cfg(not(feature = "no_closure"))]
+fn test_closures_capturing_constants() {
+    let mut engine = Engine::new();
+
+    #[cfg(not(feature = "no_optimize"))]
+    let levels = [rhai::OptimizationLevel::None, rhai::OptimizationLevel::Simple, rhai::OptimizationLevel::Full];
+    #[cfg(feature = "no_optimize")]
+    let levels = [()];
+
+    for level in levels {
+        #[cfg(not(feature = "no_optimize"))]
+        engine.set_optimization_level(level);
+        #[cfg(feature = "no_optimize")]
+        let _ = level;
+
+        assert_eq!(engine.eval::<INT>("const X = 40; let f = |x| X + x; call(f, 2)").unwrap(), 42);
+
+        // A captured constant is still a constant
+        for script in ["const X = 40; let f = |x| { X = x; X }; call(f, 42)", "const X = 40; let f = |x| { X += x; X }; call(f, 2)"] {
+            assert!(matches!(
+                *engine.eval::<INT>(script).unwrap_err(),
+                EvalAltResult::ErrorInFunctionCall(.., err, _) if matches!(&*err, EvalAltResult::ErrorAssignmentToConstant(name, ..) if name == "X")
+            ));
+        }
+    }
+
+    // A constant that is only available when compiling must have its value captured
+    #[cfg(not(feature = "no_optimize"))]
+    {
+        let mut scope = Scope::new();
+        scope.push_constant("X", 40 as INT);
+
+        engine.set_optimization_level(rhai::OptimizationLevel::Simple);
+        let ast = engine.compile_with_scope(&scope, "let f = |x| X + x; call(f, 2)").unwrap();
+
+        assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), 42);
+    }
+}
