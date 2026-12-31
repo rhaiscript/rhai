@@ -1094,6 +1094,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
                 *expr = result;
             }
             // map[string]
+            #[cfg(not(feature = "no_object"))]
             (Expr::Map(m, pos), Expr::StringConstant(s, ..)) if m.0.iter().all(|(.., x)| x.is_pure()) && (m.1.contains_key(s.as_str()) || can_fold_missing_property(state.engine)) => {
                 // Map literal where everything is pure - promote the indexed item.
                 // All other items can be thrown away.

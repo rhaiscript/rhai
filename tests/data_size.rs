@@ -521,3 +521,16 @@ fn test_max_map_size() {
         4
     );
 }
+
+#[test]
+#[cfg(not(feature = "no_index"))]
+fn test_max_array_size_plus_assign() {
+    let mut engine = Engine::new();
+    engine.set_max_array_size(5);
+
+    for script in ["let a = [1, 2, 3]; a += [4, 5, 6];", "let a = [1, 2, 3]; a += a;"] {
+        assert!(matches!(*engine.run(script).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)), "{script}");
+    }
+
+    engine.run("let a = [1, 2, 3]; a += [4, 5];").unwrap();
+}

@@ -7,6 +7,7 @@ Version 1.29.0
 Bug fixes
 ---------
 
+* Appending an array with `+=` now checks the maximum array size before the array grows, instead of letting it exceed the limit (thanks [`@Writepro`](https://github.com/Writepro) [`#1318`](https://github.com/rhaiscript/rhai/pull/1318)).
 * Joining two characters with `+=` now checks `max_string_size` just like `+` (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1309`](https://github.com/rhaiscript/rhai/pull/1309)).
 * Rhai and Rhai Grain's `call_fn_with_options` now matches a typed function (if the `this` pointer is bound) before falling back to an untyped function ([`@1302`](https://github.com/rhaiscript/rhai/pull/1302)).
 * Rhai Grain's `call_fn_with_options` can now expose compiled functions to native callbacks with `CallFnOptions::with_callbacks` or `CallFnOptions::with_lazy_callbacks` ([`@1302`](https://github.com/rhaiscript/rhai/pull/1302)).
