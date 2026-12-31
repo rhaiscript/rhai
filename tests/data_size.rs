@@ -180,7 +180,6 @@ fn test_max_array_size() {
         EvalAltResult::ErrorDataTooLarge(..)
     ));
 
-    #[cfg(not(feature = "no_object"))]
     assert_eq!(
         engine
             .eval::<INT>(
@@ -533,4 +532,33 @@ fn test_max_array_size_plus_assign() {
     }
 
     engine.run("let a = [1, 2, 3]; a += [4, 5];").unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "no_object"))]
+fn test_replace_max_string_size() {
+    let mut engine = Engine::new();
+    engine.set_max_string_size(10);
+
+    // Within the limit still works.
+    assert_eq!(engine.eval::<String>(r#"let x = "hello"; x.replace("l", "L"); x"#).unwrap(), "heLLo");
+
+    // The result would exceed the limit: error before allocating it,
+    // and the original string is left unchanged.
+    for script in [
+        r#"let x = "aaaaaaaaaa"; x.replace("a", "bbbbbbbbbb"); x"#,
+        r#"let x = "aaaaaaaaaa"; x.replace("", "bbbbbbbbbb"); x"#,
+    ] {
+        assert!(matches!(*engine.run(script).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)), "{script}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "no_index"))]
+fn test_blob_char_assignment_size() {
+    let mut engine = Engine::new();
+    engine.set_max_array_size(3);
+
+    assert_eq!(engine.eval::<rhai::Blob>("let b = blob(1); b += 'é'; b").unwrap(), [0, 0xc3, 0xa9]);
+    assert!(matches!(*engine.run("let b = blob(2); b += 'é';").unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
 }

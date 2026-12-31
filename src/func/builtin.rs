@@ -1130,7 +1130,7 @@ pub fn get_builtin_op_assignment_fn(op: &Token, x: &Dynamic, y: &Dynamic) -> Opt
                     #[cfg(not(feature = "unchecked"))]
                     _ctx.unwrap()
                         .engine()
-                        .throw_on_size((blob.len() + 1, 0, 0))?;
+                        .throw_on_size((blob.len() + x.len_utf8(), 0, 0))?;
 
                     append_char(blob, x);
 

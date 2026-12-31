@@ -9,12 +9,15 @@ Bug fixes
 
 * Definition files no longer contain broken type names for generic types, such as `-> EvalAltResult>>` for a fallible function or `-> Point>` for a function returning `Vec<Point>`, and a function without a return value is now written as returning `()` (thanks [`@kamalbuilds`](https://github.com/kamalbuilds) [`#1323`](https://github.com/rhaiscript/rhai/pull/1323)).
 * Deserializing an array that is too long into a tuple, tuple struct or fixed-size Rust array with `serde` is now an error, instead of silently dropping the extra items (thanks [`@kamalbuilds`](https://github.com/kamalbuilds) [`#1324`](https://github.com/rhaiscript/rhai/pull/1324)).
+* String `replace` with a string substitute now checks `max_string_size` before allocating the result, so two inputs inside the limit cannot force an allocation far beyond it (thanks [`@Antoniarliando1`](https://github.com/Antoniarliando1) [`#1322`](https://github.com/rhaiscript/rhai/pull/1322)).
+* Appending a character to a BLOB with `+=` now counts all its UTF-8 bytes towards `max_array_size` (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1326`](https://github.com/rhaiscript/rhai/pull/1326)).
 * Appending an array with `+=` now checks the maximum array size before the array grows, instead of letting it exceed the limit (thanks [`@Writepro`](https://github.com/Writepro) [`#1318`](https://github.com/rhaiscript/rhai/pull/1318)).
 * Joining two characters with `+=` now checks `max_string_size` just like `+` (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1309`](https://github.com/rhaiscript/rhai/pull/1309)).
 * Rhai and Rhai Grain's `call_fn_with_options` now matches a typed function (if the `this` pointer is bound) before falling back to an untyped function ([`@1302`](https://github.com/rhaiscript/rhai/pull/1302)).
 * Rhai Grain's `call_fn_with_options` can now expose compiled functions to native callbacks with `CallFnOptions::with_callbacks` or `CallFnOptions::with_lazy_callbacks` ([`@1302`](https://github.com/rhaiscript/rhai/pull/1302)).
 * Rhai Grain now returns a data race error, instead of panicking, when a closure reads a variable while a method call on it is running (thanks [`@alex00010`](https://github.com/alex00010) [`#1300`](https://github.com/rhaiscript/rhai/pull/1300)).
 * A script function passed by name to a function in an imported module (e.g. `m::run(foo)`) once again runs with the constants, functions and imports of its own script, instead of those of the module (thanks [`@alex00010`](https://github.com/alex00010) [`#1297`](https://github.com/rhaiscript/rhai/pull/1297)).
+* When several modules are imported under the same name (e.g. `import "a" as m; import "b" as m; m::foo()`), the name once again refers to the last one in scope instead of the first. This was a regression in 1.16.0 (thanks [`@alex00010`](https://github.com/alex00010) [`#1313`](https://github.com/rhaiscript/rhai/pull/1313)).
 * Deserializing an object map into a Rust type with `serde` no longer fails when a property that the type does not have holds a function pointer, a timestamp, a custom type or a shared value (thanks [`@daTuzzo`](https://github.com/daTuzzo) [`#1298`](https://github.com/rhaiscript/rhai/pull/1298)).
 * In Rhai Grain, `is_def_var` and `is_def_fn` now work properly when the name is held in a variable (e.g. `is_def_var(name)`), instead of failing with `Function not found` or returning `false` (thanks [`@regueiroangel`](https://github.com/regueiroangel) [`#1305`](https://github.com/rhaiscript/rhai/pull/1305)).
 * Compiling custom syntax to Rhai Grain no longer panics when the code around it cannot be compiled, e.g. because it uses `eval` (thanks [`@alex00010`](https://github.com/alex00010) [`#1303`](https://github.com/rhaiscript/rhai/pull/1303)).
@@ -28,11 +31,13 @@ Bug fixes
 * `Engine::set_max_modules` now stops import cycles (a module that imports itself, or modules that import each other), as documented, instead of overflowing the stack. A module now counts towards the limit while it is loading, so the modules that it imports in turn are checked against the right count (thanks [`@Mort1d`](https://github.com/Mort1d) [`#1310`](https://github.com/rhaiscript/rhai/pull/1310)).
 * In Rhai Grain, a dispatched op-assignment (e.g. `s += [s]`) now checks `max_string_size` against the mutated target, as the AST walker does, instead of letting the value grow past the limit (thanks [`@gofursp`](https://github.com/gofursp) [`#1317`](https://github.com/rhaiscript/rhai/pull/1317)).
 * The optimizer no longer turns `x = x + expr` into `x += expr` when `expr` may change `x`, which gave a different result (e.g. `x = x + [x.pop()]`) (thanks [`@AyazAI`](https://github.com/AyazAI) [`#1325`](https://github.com/rhaiscript/rhai/pull/1325)).
+* Assigning to a property of a constant object map (e.g. `const x = #{a: 1}; x.a = 2`) now gives the name of the constant in the error, instead of `Cannot modify constant` without a name (thanks [`@menttii`](https://github.com/menttii) [`#1321`](https://github.com/rhaiscript/rhai/pull/1321)).
 
 Enhancements
 ------------
 
 * Calling a function with a variable as its first argument no longer needs `unsafe` code to keep the original value, and no longer checks the data size of a temporary copy (thanks [`@KemalG-u`](https://github.com/KemalG-u) [`#1304`](https://github.com/rhaiscript/rhai/pull/1304)).
+* Calling a script-defined function or closure with parameters is now faster. The parameter names are shared with the function definition instead of being allocated again for every call (thanks [`@itsdanielyc`](https://github.com/itsdanielyc) [`#1314`](https://github.com/rhaiscript/rhai/pull/1314)).
 
 
 Version 1.28.0

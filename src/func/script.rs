@@ -413,8 +413,15 @@ impl Engine {
             // Normal statements block
             #[cfg(not(feature = "no_ast"))]
             ScriptFuncPayload::Statements(ref body) => {
-                // Put arguments into scope as variables
-                scope.extend(fn_def.params.iter().cloned().zip(arg_values));
+                // Put arguments into scope as variables, sharing the names of the parameters
+                // (`Scope::extend` allocates a new copy of each name)
+                for (name, value) in fn_def.params.iter().zip(arg_values) {
+                    scope.push_entry(
+                        name.clone(),
+                        crate::types::dynamic::AccessMode::ReadWrite,
+                        value,
+                    );
+                }
                 _arg_slots = fn_def.params.len();
 
                 #[cfg(feature = "debugging")]
