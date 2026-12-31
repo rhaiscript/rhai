@@ -233,9 +233,8 @@ impl<'a, 't, 'f> ParseState<'a, 't, 'f> {
     pub fn find_module(&self, name: &str) -> Option<NonZeroUsize> {
         self.imports
             .iter()
-            .rev()
-            .position(|n| n == name)
-            .and_then(|i| NonZeroUsize::new(i + 1))
+            .rposition(|n| n == name)
+            .and_then(|i| NonZeroUsize::new(self.imports.len() - i))
     }
 }
 
