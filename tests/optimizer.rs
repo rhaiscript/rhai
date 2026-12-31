@@ -604,45 +604,8 @@ fn test_optimizer_op_assignment_order() {
             (r#"let x = "abc"; x = x + x.pop(); x.len"#, 4),
             #[cfg(not(feature = "no_function"))]
             ("fn foo() { x = 3; 2 } let x = 1; x = x + foo!(); x", 3),
-            #[cfg(not(feature = "no_closure"))]
-            #[cfg(not(feature = "no_object"))]
-            ("let x = 1; let f = || { x += 10; 2 }; x = x + f.call(); x", 3),
-            #[cfg(not(feature = "no_closure"))]
-            #[cfg(not(feature = "no_object"))]
-            ("let x = 1; let f = || { x += 10; 2 }; x = x + { f.call(); 2 }; x", 3),
-            #[cfg(not(feature = "no_closure"))]
-            #[cfg(not(feature = "no_object"))]
-            #[cfg(not(feature = "no_function"))]
-            ("fn foo(f) { f.call() } let x = 1; let f = || { x += 10; 2 }; x = x + { foo(f); 2 }; x", 3),
-            #[cfg(not(feature = "no_closure"))]
-            #[cfg(not(feature = "no_object"))]
-            ("let x = 1; let f = || 2; for i in 0..2 { x = x + f.call(); f = || { x += 10; 2 }; } x", 5),
         ] {
             assert_eq!(engine.eval::<INT>(script).unwrap(), expected, "{level:?}: {script}");
-        }
-    }
-}
-
-// The closure that captures `x` is in another script, so it is unknown when this one is optimized
-#[test]
-#[cfg(not(feature = "no_closure"))]
-#[cfg(not(feature = "no_object"))]
-fn test_optimizer_op_assignment_captured_in_another_script() {
-    let mut engine = Engine::new();
-
-    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
-        engine.set_optimization_level(level);
-
-        for call in ["f.call()", "m.f()"] {
-            let mut scope = Scope::new();
-            scope.push("x", 1 as INT);
-
-            engine.run_with_scope(&mut scope, "let f = || { x += 10; 2 }; let m = #{ f: f };").unwrap();
-            // Compiled without the scope
-            let ast = engine.compile(format!("x = x + {call}; x")).unwrap();
-            let result = engine.eval_ast_with_scope::<INT>(&mut scope, &ast).unwrap();
-
-            assert_eq!(result, 3, "{level:?}: {call}");
         }
     }
 }

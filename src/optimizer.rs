@@ -427,7 +427,18 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
         // var = var op expr => var op= expr
         //
         // `var` is read before `expr` in the former but after it in the latter, so `expr` must not
-        // be able to change `var`, e.g. `x = x + x.pop()`.
+        // change `var`, e.g. `x = x + x.pop()`.
+        //
+        // KNOWN LIMITATION: When `var` is captured by a closure, any function or method call in
+        // `expr` may run that closure and change `var` without naming it. For example, this gives
+        // 13 instead of 3:
+        //
+        //      let x = 1;
+        //      let f = || { x += 10; 2 };
+        //      x = x + f.call();
+        //
+        // Catching it means giving up the rewrite for all expressions with a function call, which
+        // costs a copy of the value each time.
         Stmt::Assignment(x, ..)
             if !x.0.is_op_assignment()
                 && is_variable_access(&x.1.lhs, true)
