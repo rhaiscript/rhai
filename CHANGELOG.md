@@ -7,6 +7,7 @@ Version 1.28.2
 Bug fixes
 ---------
 
+* Calling a function with `rewind_scope(false)` in Rhai Grain no longer panics when the function has parameters and fails or calls `exit` (thanks [`@alex00010`](https://github.com/alex00010)).
 * In Rhai Grain, a callback or a custom syntax input can no longer modify a constant through `this` (e.g. `X.map(|| { this += 1; this })`). It now raises an error, like the AST walker (thanks [`@alex00010`](https://github.com/alex00010) [`#1333`](https://github.com/rhaiscript/rhai/pull/1333)).
 
 
