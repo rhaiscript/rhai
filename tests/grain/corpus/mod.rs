@@ -499,6 +499,7 @@ pub const CASES: &[Case] = &[
     case("switch_declined_case_checks_ranges", "let f = false; let x = 1; switch x { 1 if f => \"guarded\", 0..=5 => \"range\", _ => \"default\" }"),
     // No `_` arm at all, so the miss has to produce unit from nowhere.
     case("switch_no_default", "let x = 9; switch x { 1 => \"a\" }"),
+    case("switch_case_declaration_is_local", "let a = 10; let b = 20; let x = 1; switch x { 1 => let y = 5, _ => 0 } a * 100 + b"),
     case("switch_string", "let s = \"b\"; switch s { \"a\" => 1, \"b\" => 2, _ => 0 }"),
     // A range arm covers the reals between its bounds, so a float lands in one
     // even though the bounds are integers.
