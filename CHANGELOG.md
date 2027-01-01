@@ -9,6 +9,11 @@ Bug fixes
 
 * In Rhai Grain, a callback or a custom syntax input can no longer modify a constant through `this` (e.g. `X.map(|| { this += 1; this })`). It now raises an error, like the AST walker (thanks [`@alex00010`](https://github.com/alex00010) [`#1333`](https://github.com/rhaiscript/rhai/pull/1333)).
 
+Enhancements
+------------
+
+* `Engine::compact_script_keep_lines` is added which compacts a script like `Engine::compact_script`, but keeps every token on its line, so an error in the compacted script has the right line number.
+
 
 Version 1.28.1
 ==============
