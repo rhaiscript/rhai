@@ -215,6 +215,15 @@ pub struct FuncRegistration {
     metadata: FuncMetadata,
     /// Is the function pure?
     purity: Option<bool>,
+    /// Preserve legacy constant access for registrations without an explicit purity.
+    ///
+    /// # FOR COMPATIBILITY
+    ///
+    /// For backwards compatibility, methods other than setters may still be called on constants
+    /// and can mutate them. Use [`FuncRegistration::with_purity`] to specify purity explicitly.
+    ///
+    /// This feature will be removed in the next major version.
+    const_compat: bool,
     /// Is the function volatile?
     volatility: Option<bool>,
 }
@@ -226,11 +235,18 @@ impl FuncRegistration {
     ///
     /// * **Accessibility**: The function namespace is [`FnNamespace::Internal`].
     ///
-    /// * **Purity**: The function is assumed to be _pure_ unless it is a property setter or an index setter.
+    /// * **Purity**: Methods are assumed to be non-pure, except for property and index getters.
     ///
     /// * **Volatility**: The function is assumed to be _non-volatile_ -- i.e. it guarantees the same result for the same input(s).
     ///
     /// * **Metadata**: No metadata for the function is registered.
+    ///
+    /// # FOR COMPATIBILITY
+    ///
+    /// For backwards compatibility, methods other than setters may still be called on constants
+    /// and can mutate them. Use [`FuncRegistration::with_purity`] to specify purity explicitly.
+    ///
+    /// This feature will be removed in the next major version.
     ///
     /// # Example
     /// ```
@@ -265,6 +281,7 @@ impl FuncRegistration {
                 comments: <_>::default(),
             },
             purity: None,
+            const_compat: false,
             volatility: None,
         }
     }
@@ -367,12 +384,31 @@ impl FuncRegistration {
         self
     }
     /// Set whether the function is _pure_.
-    /// A pure function has no side effects.
+    ///
+    /// A pure function has no side effects and must not mutate the object,
+    /// but Rhai does not enforce this restriction.
+    ///
+    /// A pure method does not trigger setter write-back when the object is obtained
+    /// through a property or index getter.
     #[must_use]
     pub const fn with_purity(mut self, pure: bool) -> Self {
         self.purity = Some(pure);
         self
     }
+    /// Preserve the historical constant-access behavior of `Module::set_native_fn`.
+    ///
+    /// # FOR COMPATIBILITY
+    ///
+    /// For backwards compatibility, methods other than setters may still be called on constants
+    /// and can mutate them. Use [`FuncRegistration::with_purity`] to specify purity explicitly.
+    ///
+    /// This feature will be removed in the next major version.
+    #[inline]
+    fn with_const_compat(mut self) -> Self {
+        self.const_compat = true;
+        self
+    }
+
     /// Set whether the function is _volatile_.
     /// A volatile function does not guarantee the same result for the same input(s).
     #[must_use]
@@ -482,23 +518,23 @@ impl FuncRegistration {
         R: Variant + Clone,
         FUNC: RhaiNativeFunc<A, N, X, R, F> + SendSync + 'static,
     {
-        let is_pure = self.purity.unwrap_or_else(|| {
-            // default to pure unless specified
-            let is_pure = true;
+        let is_setter = crate::func::register::is_setter(&self.metadata.name, FUNC::num_params());
+        let is_getter = crate::func::register::is_getter(&self.metadata.name, FUNC::num_params());
+        let is_pure = self.purity.unwrap_or(is_getter);
 
-            #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
-            let is_pure = is_pure
-                && (FUNC::num_params() != 3 || self.metadata.name != crate::engine::FN_IDX_SET);
-
-            #[cfg(not(feature = "no_object"))]
-            let is_pure = is_pure
-                && (FUNC::num_params() != 2
-                    || !self.metadata.name.starts_with(crate::engine::FN_SET));
-            is_pure
-        });
+        // Implicit registrations retain legacy constant access, except setters.
+        // set_native_fn historically allowed even setters to operate on constants.
+        let const_compat = self.purity.is_none() && (!is_setter || self.const_compat);
         let is_volatile = self.volatility.unwrap_or(false);
 
-        let func = func.into_rhai_function(is_pure, is_volatile);
+        let mut func = func.into_rhai_function(is_pure, is_volatile);
+
+        if let RhaiFunc::Method {
+            const_compat: flag, ..
+        } = &mut func
+        {
+            *flag = const_compat;
+        }
 
         // Clear flags
         let mut reg = self;
@@ -1653,12 +1689,11 @@ impl Module {
     ///
     /// It is recommended that the [`FuncRegistration`] API be used instead.
     ///
-    /// Essentially, this method is a shortcut for:
+    /// This method is similar to:
     ///
     /// ```text
     /// FuncRegistration::new(name)
     ///     .in_internal_namespace()
-    ///     .with_purity(true)
     ///     .with_volatility(false)
     ///     .set_into_module(module, func)
     ///     .hash
@@ -1668,13 +1703,20 @@ impl Module {
     ///
     /// * **Accessibility**: The function namespace is [`FnNamespace::Internal`].
     ///
-    /// * **Purity**: The function is assumed to be _pure_ unless it is a property setter or an index setter.
+    /// * **Purity**: Methods are assumed to be non-pure, except for property and index getters.
     ///
     /// * **Volatility**: The function is assumed to be _non-volatile_ -- i.e. it guarantees the same result for the same input(s).
     ///
     /// * **Metadata**: No metadata for the function is registered.
     ///
     /// To change these assumptions, use the [`FuncRegistration`] API instead.
+    ///
+    /// # FOR COMPATIBILITY
+    ///
+    /// For backwards compatibility, methods other than setters may still be called on constants
+    /// and can mutate them. Use [`FuncRegistration::with_purity`] to specify purity explicitly.
+    ///
+    /// This feature will be removed in the next major version.
     ///
     /// # Example
     ///
@@ -1696,8 +1738,8 @@ impl Module {
     {
         FuncRegistration::new(name)
             .in_internal_namespace()
-            .with_purity(true)
             .with_volatility(false)
+            .with_const_compat()
             .set_into_module(self, func)
             .hash
     }

@@ -77,6 +77,9 @@ pub enum RhaiFunc {
         has_context: bool,
         /// This is a dummy field and is not used.
         is_pure: bool,
+        /// Unused; included to share registration code with [`Method`][Self::Method].
+        #[doc(hidden)]
+        const_compat: bool,
         /// Is this function volatile?
         ///
         /// A volatile function does not guarantee the same result for the same input(s).
@@ -89,8 +92,14 @@ pub enum RhaiFunc {
         func: Shared<FnAny>,
         /// Does the function take a [`NativeCallContext`][crate::NativeCallContext] parameter?
         has_context: bool,
-        /// Allow operating on constants?
+        /// Is this method pure?
         is_pure: bool,
+        /// Allow a non-pure method to operate on constants for backwards compatibility.
+        ///
+        /// This preserves the behavior of registrations that historically defaulted to pure.
+        /// It may be removed in the next major version.
+        #[doc(hidden)]
+        const_compat: bool,
         /// Is this function volatile?
         ///
         /// A volatile function does not guarantee the same result for the same input(s).
@@ -167,6 +176,25 @@ impl RhaiFunc {
             #[cfg(not(feature = "no_function"))]
             Self::Script { .. } => false,
         }
+    }
+    /// Does this function carry the legacy constant-compatibility flag?
+    /// This is independent of purity; callers must check both.
+    ///
+    /// # FOR COMPATIBILITY
+    ///
+    /// Legacy non-pure methods marked with `const_compat` can operate on constants.
+    /// This feature is purely intended (pun intended) for backward compatibility
+    /// with legacy code and may be removed in the next major version. It does not prevent
+    /// a Rust function from mutating a constant.
+    #[inline]
+    pub(crate) fn is_constants_compatible(&self) -> bool {
+        matches!(
+            self,
+            Self::Method {
+                const_compat: true,
+                ..
+            }
+        )
     }
     /// Is this a native Rust method function?
     #[inline]
@@ -383,5 +411,27 @@ impl From<Shared<FnPlugin>> for RhaiFunc {
     #[inline(always)]
     fn from(func: Shared<FnPlugin>) -> Self {
         Self::Plugin { func }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn purity_and_constant_compatibility_are_independent() {
+        for is_pure in [false, true] {
+            for const_compat in [false, true] {
+                let func = RhaiFunc::Method {
+                    func: Shared::new(|_, _| Ok(crate::Dynamic::UNIT)),
+                    has_context: false,
+                    is_pure,
+                    const_compat,
+                    is_volatile: false,
+                };
+                assert_eq!(func.is_pure(), is_pure);
+                assert_eq!(func.is_constants_compatible(), const_compat);
+            }
+        }
     }
 }

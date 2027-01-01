@@ -1,5 +1,77 @@
 #![cfg(not(feature = "no_object"))]
-use rhai::{Engine, EvalAltResult, NativeCallContext, Scope, INT};
+use rhai::{Engine, EvalAltResult, FuncRegistration, NativeCallContext, Scope, INT};
+
+#[test]
+fn test_native_method_purity_write_back() {
+    #[derive(Clone)]
+    struct Child(INT);
+    #[derive(Clone)]
+    struct Parent {
+        child: Child,
+        writes: INT,
+    }
+
+    let mut engine = Engine::new();
+    engine
+        .register_fn("parent", || Parent { child: Child(1), writes: 0 })
+        .register_get_set(
+            "child",
+            |p: &mut Parent| p.child.clone(),
+            |p: &mut Parent, child: Child| {
+                p.writes += 1;
+                p.child = child;
+            },
+        )
+        .register_get("writes", |p: &mut Parent| p.writes)
+        .register_get("value", |p: &mut Child| p.0)
+        .register_fn("increment", |c: &mut Child| c.0 += 1);
+    #[cfg(not(feature = "no_index"))]
+    engine.register_indexer_get_set(
+        |p: &mut Parent, _: INT| p.child.clone(),
+        |p: &mut Parent, _: INT, child: Child| {
+            p.writes += 1;
+            p.child = child;
+        },
+    );
+
+    FuncRegistration::new("pure_read").with_purity(true).register_into_engine(&mut engine, |c: &mut Child| c.0);
+    FuncRegistration::new("impure_increment").with_purity(false).register_into_engine(&mut engine, |c: &mut Child| c.0 += 1);
+    FuncRegistration::new("default_increment").register_into_engine(&mut engine, |c: &mut Child| c.0 += 1);
+    engine.register_raw_fn("raw_increment", [std::any::TypeId::of::<Child>()], |_, args| {
+        args[0].write_lock::<Child>().unwrap().0 += 1;
+        Ok(())
+    });
+
+    // Default and raw registrations use const_compat for constants but remain
+    // non-pure for write-back. That exemption may be removed in the next major
+    // version; explicit purity must continue to control setter calls.
+    for (script, expected) in [
+        ("let p = parent(); p.child.pure_read(); p.writes * 10 + p.child.value", 1),
+        ("let p = parent(); p.child.increment(); p.writes * 10 + p.child.value", 12),
+        ("let p = parent(); p.child.impure_increment(); p.writes * 10 + p.child.value", 12),
+        ("let p = parent(); p.child.default_increment(); p.writes * 10 + p.child.value", 12),
+        ("let p = parent(); p.child.raw_increment(); p.writes * 10 + p.child.value", 12),
+    ] {
+        assert_eq!(engine.eval::<INT>(script).unwrap(), expected, "{script}");
+    }
+    #[cfg(not(feature = "no_index"))]
+    for (script, expected) in [("let p = parent(); p[0].pure_read(); p.writes * 10 + p.child.value", 1), ("let p = parent(); p[0].increment(); p.writes * 10 + p.child.value", 12)] {
+        assert_eq!(engine.eval::<INT>(script).unwrap(), expected, "{script}");
+    }
+
+    #[cfg(not(feature = "no_module"))]
+    {
+        // Module::set_native_fn has the same compatibility behavior even
+        // though it historically registered its functions as pure.
+        let mut module = rhai::Module::new();
+        module.set_native_fn("module_increment", |c: &mut Child| {
+            c.0 += 1;
+            Ok(())
+        });
+        engine.register_global_module(module.into());
+        assert_eq!(engine.eval::<INT>("let p = parent(); p.child.module_increment(); p.writes * 10 + p.child.value").unwrap(), 12);
+    }
+}
 
 #[test]
 fn test_get_set() {

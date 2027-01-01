@@ -33,9 +33,16 @@ impl Engine {
     ///
     /// * **Accessibility**: The function namespace is [`FnNamespace::Global`][`crate::FnNamespace::Global`].
     ///
-    /// * **Purity**: The function is assumed to be _pure_ unless it is a property setter or an index setter.
+    /// * **Purity**: Methods are assumed to be non-pure, except for property and index getters.
     ///
     /// * **Volatility**: The function is assumed to be _non-volatile_ -- i.e. it guarantees the same result for the same input(s).
+    ///
+    /// # FOR COMPATIBILITY
+    ///
+    /// For backwards compatibility, methods other than setters may still be called on constants
+    /// and can mutate them. Use [`FuncRegistration::with_purity`] to specify purity explicitly.
+    ///
+    /// This feature will be removed in the next major version.
     ///
     /// # Example
     ///
@@ -95,6 +102,15 @@ impl Engine {
     /// Notice that this will _consume_ the argument, replacing it with `()`.
     ///
     /// To access the first mutable parameter, use `args.get_mut(0).unwrap()`
+    ///
+    /// Raw functions are treated as non-pure methods, except for property and index getters.
+    ///
+    /// # FOR COMPATIBILITY
+    ///
+    /// For backwards compatibility, methods other than setters may still be called on constants
+    /// and can mutate them. Use [`FuncRegistration::with_purity`] to specify purity explicitly.
+    ///
+    /// This feature will be removed in the next major version.
     #[inline(always)]
     pub fn register_raw_fn<T: Variant + Clone>(
         &mut self,
@@ -104,12 +120,8 @@ impl Engine {
     ) -> &mut Self {
         let name = name.into();
         let arg_types = arg_types.as_ref();
-        let is_pure = true;
-
-        #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
-        let is_pure = is_pure && (arg_types.len() != 3 || name != crate::engine::FN_IDX_SET);
-        #[cfg(not(feature = "no_object"))]
-        let is_pure = is_pure && (arg_types.len() != 2 || !name.starts_with(crate::engine::FN_SET));
+        let is_pure = crate::func::register::is_getter(&name, arg_types.len());
+        let const_compat = !crate::func::register::is_setter(&name, arg_types.len());
 
         FuncRegistration::new(name)
             .in_global_namespace()
@@ -124,6 +136,7 @@ impl Engine {
                     ),
                     has_context: true,
                     is_pure,
+                    const_compat,
                     is_volatile: true,
                 },
             );

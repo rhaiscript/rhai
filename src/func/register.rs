@@ -17,6 +17,34 @@ use std::{
     mem,
 };
 
+/// Is this name and arity a property or index getter?
+pub(crate) fn is_getter(name: &str, num_params: usize) -> bool {
+    #[cfg(not(feature = "no_object"))]
+    if num_params == 1 && name.starts_with(crate::engine::FN_GET) {
+        return true;
+    }
+    #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+    if num_params == 2 && name == crate::engine::FN_IDX_GET {
+        return true;
+    }
+    let _ = (name, num_params);
+    false
+}
+
+/// Is this name and arity a property or index setter?
+pub(crate) fn is_setter(name: &str, num_params: usize) -> bool {
+    #[cfg(not(feature = "no_object"))]
+    if num_params == 2 && name.starts_with(crate::engine::FN_SET) {
+        return true;
+    }
+    #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+    if num_params == 3 && name == crate::engine::FN_IDX_SET {
+        return true;
+    }
+    let _ = (name, num_params);
+    false
+}
+
 /// These types are used to build a unique _marker_ tuple type for each combination
 /// of function parameter types in order to make each trait implementation unique.
 ///
@@ -155,7 +183,7 @@ macro_rules! def_register {
 
                     // Map the result
                     Ok(Dynamic::from(r))
-                }), has_context: false, is_pure, is_volatile }
+                }), has_context: false, is_pure, const_compat: false, is_volatile }
             }
         }
 
@@ -179,7 +207,7 @@ macro_rules! def_register {
 
                     // Map the result
                     Ok(Dynamic::from(r))
-                }), has_context: true, is_pure, is_volatile }
+                }), has_context: true, is_pure, const_compat: false, is_volatile }
             }
         }
 
@@ -199,7 +227,7 @@ macro_rules! def_register {
 
                     // Call the function with each argument value
                     self($($arg),*).map(Dynamic::from)
-                }), has_context: false, is_pure, is_volatile }
+                }), has_context: false, is_pure, const_compat: false, is_volatile }
             }
         }
 
@@ -221,7 +249,7 @@ macro_rules! def_register {
 
                     // Call the function with each argument value
                     self(ctx, $($arg),*).map(Dynamic::from)
-                }), has_context: true, is_pure, is_volatile }
+                }), has_context: true, is_pure, const_compat: false, is_volatile }
             }
         }
 

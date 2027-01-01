@@ -89,3 +89,19 @@ fn test_bit_fields_range_msb() {
         assert_eq!(engine.eval::<INT>(&script).unwrap(), expected, "{script}");
     }
 }
+
+#[cfg(not(feature = "no_index"))]
+#[test]
+fn test_bit_fields_nested() {
+    let engine = Engine::new();
+
+    for (script, expected) in [
+        ("let x = 0; x[8..16][0] = true; x", 0x100),
+        ("let x = 0; x[8..16][4..8] = 5; x", 0x5000),
+        ("let x = 0; x[8..16][4..8] += 5; x", 0x5000),
+        ("let x = 0xffff; x[8..16][4..8] = 0; x", 0x0fff),
+        ("let x = [0]; x[0][8..16][0] = true; x[0]", 0x100),
+    ] {
+        assert_eq!(engine.eval::<INT>(script).unwrap(), expected, "{script}");
+    }
+}

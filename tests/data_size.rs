@@ -180,6 +180,7 @@ fn test_max_array_size() {
         EvalAltResult::ErrorDataTooLarge(..)
     ));
 
+    #[cfg(not(feature = "no_object"))]
     assert_eq!(
         engine
             .eval::<INT>(
@@ -545,10 +546,7 @@ fn test_replace_max_string_size() {
 
     // The result would exceed the limit: error before allocating it,
     // and the original string is left unchanged.
-    for script in [
-        r#"let x = "aaaaaaaaaa"; x.replace("a", "bbbbbbbbbb"); x"#,
-        r#"let x = "aaaaaaaaaa"; x.replace("", "bbbbbbbbbb"); x"#,
-    ] {
+    for script in [r#"let x = "aaaaaaaaaa"; x.replace("a", "bbbbbbbbbb"); x"#, r#"let x = "aaaaaaaaaa"; x.replace("", "bbbbbbbbbb"); x"#] {
         assert!(matches!(*engine.run(script).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)), "{script}");
     }
 }

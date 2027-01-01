@@ -394,16 +394,19 @@ fn scan_fields(
                     |obj: &mut Self, val: #root::Dynamic| {
                         if val.is_unit() {
                             obj.#field_name = None;
-                            Ok(())
-                        } else if let Some(x) = val.read_lock::<#typ>() {
-                            obj.#field_name = Some(x.clone());
-                            Ok(())
-                        } else {
-                            Err(Box::new(#root::EvalAltResult::ErrorMismatchDataType(
+                            return Ok(());
+                        }
+                        // Cast the value instead of locking it because a string is always held as an `ImmutableString`.
+                        match val.try_cast_result::<#typ>() {
+                            Ok(x) => {
+                                obj.#field_name = Some(x);
+                                Ok(())
+                            }
+                            Err(val) => Err(Box::new(#root::EvalAltResult::ErrorMismatchDataType(
                                 stringify!(#typ).to_string(),
                                 val.type_name().to_string(),
                                 #root::Position::NONE
-                            )))
+                            ))),
                         }
                     }
                 }

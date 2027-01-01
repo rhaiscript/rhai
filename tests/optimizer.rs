@@ -581,3 +581,36 @@ fn test_optimizer_missing_map_property() {
         assert_eq!(engine.eval::<INT>("const M = #{a: 1}; M.a").unwrap(), 1);
     }
 }
+
+// `x = x + expr` can only turn into `x += expr` when `expr` leaves `x` alone
+#[test]
+fn test_optimizer_op_assignment_order() {
+    let mut engine = Engine::new();
+
+    for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+        engine.set_optimization_level(level);
+
+        for (script, expected) in [
+            ("let x = 40; x = x + 2; x", 42),
+            ("let x = 1; x = x + { x = 3; 2 }; x", 3),
+            (r#"let x = 1; x = x + eval("x = 3; 2"); x"#, 3),
+            (r#"let x = 1; x = x + { eval("x = 3"); 2 }; x"#, 3),
+            #[cfg(not(feature = "no_index"))]
+            ("let x = [1, 2]; x = x + [pop(x)]; len(x)", 3),
+            #[cfg(not(feature = "no_index"))]
+            #[cfg(not(feature = "no_object"))]
+            ("let x = [1, 2]; x = x + [x.pop()]; x.len", 3),
+            #[cfg(not(feature = "no_object"))]
+            (r#"let x = "abc"; x = x + x.pop(); x.len"#, 4),
+            #[cfg(not(feature = "no_function"))]
+            ("fn foo() { x = 3; 2 } let x = 1; x = x + foo!(); x", 3),
+            #[cfg(not(feature = "no_closure"))]
+            #[cfg(not(feature = "no_object"))]
+            ("let x = 1; let f = || { x += 10; 2 }; x = x + f.call(); x", 3),
+            #[cfg(not(feature = "no_closure"))]
+            ("let x = 1; let f = || { x += 10; 2 }; x = x + call(f); x", 3),
+        ] {
+            assert_eq!(engine.eval::<INT>(script).unwrap(), expected, "{level:?}: {script}");
+        }
+    }
+}
