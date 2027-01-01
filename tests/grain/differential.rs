@@ -152,6 +152,71 @@ fn native_purity_write_back_matches_rhai() {
     }
 }
 
+/// A constant reaches a method as `this` itself, not as a copy: it is still a
+/// constant in there, and a native method may still change it.
+#[cfg(not(any(feature = "no_function", feature = "no_index", feature = "no_object")))]
+#[test]
+fn constant_receivers_agree() {
+    use rhai::{CallFnOptions, INT};
+
+    #[derive(Clone, Debug)]
+    struct Counter(INT);
+
+    let mut engine = Engine::new();
+    engine
+        .register_fn("counter", || Counter(1))
+        .register_get("value", |c: &mut Counter| c.0)
+        .register_fn("add", |c: &mut Counter, n: INT| c.0 += n);
+
+    for (script, expected) in [
+        // A native method, called directly and through a function pointer
+        ("const C = counter(); C.add(4); C.value", Some("5")),
+        ("const C = counter(); C.call(Fn(\"add\"), 4); C.value", Some("5")),
+        // ... from a script function, with and without a function pointer
+        ("fn plus(n) { this.add(n); } const C = counter(); C.plus(4); C.value", Some("5")),
+        ("fn plus(n) { this.add(n); } const C = counter(); C.call(plus, 4); C.value", Some("5")),
+        ("fn plus(n) { this.add(n); throw 42; } const C = counter(); try { C.plus(4); } catch {} C.value", Some("5")),
+        // ... from a closure
+        ("const C = counter(); C.call(|| this.add(4)); C.value", Some("5")),
+        // ... on an item inside a constant
+        ("const C = [counter()]; C[0].call(Fn(\"add\"), 4); C[0].value", Some("5")),
+        // A script cannot modify a constant, whichever way it is called
+        ("fn set() { this = 42; } const C = [1]; C.set(); C", None),
+        ("const C = [1]; C.call(|| { this = 42; }); C", None),
+        ("const C = [1]; C.call(|| { this[0] = 42; }); C", None),
+        ("const C = [1]; C.call(|| this.push(42)); C", None),
+        ("const C = [1, 2]; C.map(|| { this += 1; this }); C", None),
+        // ... and it remains a constant after the call
+        ("fn size() { this.len() } const C = [1]; C.size(); C.push(42); C", None),
+        ("const C = [1]; C.call(|| this.len()); C.push(42); C", None),
+    ] {
+        let (stock, vm) = (run_stock(&engine, script), run_vm(&engine, script));
+        match expected {
+            Some(_) => assert_eq!(vm, stock, "{script}"),
+            // The two engines blame an assignment to `this` on different positions
+            None => {
+                for outcome in [&stock, &vm] {
+                    let err = outcome.result.as_ref().expect_err(script);
+                    assert!(err.contains("ErrorAssignmentToConstant") || err.contains("ErrorNonPureMethodCallOnConstant"), "{script}: {err}");
+                }
+                assert_eq!(vm.scope, stock.scope, "{script}");
+            }
+        }
+        assert_eq!(stock.result.as_deref().ok(), expected, "{script}");
+    }
+
+    // A constant that the host binds
+    let ast = engine.compile("fn plus(n) { this.add(n); } fn set() { this = 42; }").unwrap();
+    let program = Compiler::new().compile(&ast);
+    let mut this = Dynamic::from(Counter(1)).into_read_only();
+
+    let options = CallFnOptions::new().bind_this_ptr(&mut this);
+    Vm::new(&engine).call_fn_with_options::<()>(options, &mut Scope::new(), &program, "plus", (4 as INT,)).unwrap();
+    let options = CallFnOptions::new().bind_this_ptr(&mut this);
+    Vm::new(&engine).call_fn_with_options::<()>(options, &mut Scope::new(), &program, "set", ()).unwrap_err();
+    assert_eq!(this.cast::<Counter>().0, 5);
+}
+
 #[cfg(not(any(feature = "no_function", feature = "no_index", feature = "no_object")))]
 #[test]
 fn indexer_method_write_back_matches_rhai() {

@@ -482,7 +482,8 @@ impl Engine {
 
                 let mut vm = crate::grain::Vm::with_global_state(self, global);
 
-                // The value in the `this` pointer is cloned
+                // The value in the `this` pointer is taken and put back below, which keeps
+                // its access mode - a clone of a constant is not a constant
                 let (result, new_this_ptr) = vm.call_function_with_this(
                     program,
                     fn_def.name.as_str(),
@@ -493,7 +494,7 @@ impl Engine {
                     scope,
                     rewind_scope,
                     pos,
-                    this_ptr.as_deref_mut().cloned(),
+                    this_ptr.as_deref_mut().map(Dynamic::take),
                 );
 
                 // Write back new value for the `this` pointer

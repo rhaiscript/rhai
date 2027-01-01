@@ -249,7 +249,8 @@ impl<'a, 's, 'ps, 'g, 'c, 't> EvalContext<'a, 's, 'ps, 'g, 'c, 't> {
                 // scope, so `rewind_scope` is ignored.
                 let _ = rewind_scope;
                 let global = self.global.clone();
-                let this_ptr = self.this_ptr.as_deref_mut().map(|v| v.clone());
+                // Taken and put back below - a clone of a constant is not a constant.
+                let this_ptr = self.this_ptr.as_deref_mut().map(crate::Dynamic::take);
                 let mut vm = crate::grain::Vm::with_global_state(self.engine, global);
 
                 let (result, new_this) = vm
