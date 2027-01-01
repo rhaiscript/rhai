@@ -421,21 +421,26 @@ pub struct Vm<'e> {
     pending_steps: Vec<(usize, u16, crate::eval::DebuggerStatus)>,
 }
 
-/// Take a receiver for a callee to own, for [`unbind_this`] to put back.
+/// Take a receiver for a callee to own, and say whether it goes back.
 ///
-/// Taken, not cloned, as `call_compiled_body` already takes a call's arguments:
-/// a receiver is not shared with anything the callee can reach, and taking it
-/// saves a deep clone of an array or a map per call.
+/// The rule is `chain_root`'s `walkable` (see [`Vm::chain_root`]) plus the
+/// question of ownership. A read-only receiver is *cloned*, because `take`
+/// would leave `UNIT` behind and strip the const-ness the caller's slot is
+/// carrying; nothing is written back, since Rhai refuses the mutation rather
+/// than making it. Anything else is taken, as `call_compiled_body` already
+/// takes a call's arguments — a receiver is not shared with anything the callee
+/// can reach, and taking it saves a deep clone of an array or a map per call.
 ///
-/// A constant is taken like any other, and keeps its const-ness on the way
-/// there and back. A script cannot assign to it, but a native method that
-/// accepts constants may still change it, and Rhai keeps that change.
-///
-/// So is a shared receiver: the taken value *is* the cell, so `is_shared(this)`
-/// stays true inside the body and a write lands where every other holder can
-/// see it. It still goes back, because taking it left `UNIT` where the cell was.
-fn bind_this(receiver: &mut Dynamic) -> Dynamic {
-    mem::take(receiver)
+/// A shared receiver is taken like any other: the taken value *is* the cell, so
+/// `is_shared(this)` stays true inside the body and a write lands where every
+/// other holder can see it. It still goes back, because taking it left `UNIT`
+/// where the cell was.
+pub(crate) fn bind_this(receiver: &mut Dynamic) -> (Dynamic, bool) {
+    if receiver.is_read_only() {
+        (receiver.clone().into_read_only(), false)
+    } else {
+        (mem::take(receiver), true)
+    }
 }
 
 /// Put a receiver back where [`bind_this`] took it from.
@@ -444,8 +449,8 @@ fn bind_this(receiver: &mut Dynamic) -> Dynamic {
 /// into the caller's storage, so a body that mutates and then raises has
 /// already written; a binder that only restored on success would discard
 /// exactly that.
-fn unbind_this(receiver: &mut Dynamic, taken: Option<Dynamic>) {
-    if let Some(value) = taken {
+pub(crate) fn unbind_this(receiver: &mut Dynamic, taken: Option<Dynamic>, write_back: bool) {
+    if let (true, Some(value)) = (write_back, taken) {
         *receiver = value;
     }
 }
@@ -777,7 +782,8 @@ impl<'e> Vm<'e> {
 
         // The pointer is the host's and outlives the call, so unlike every
         // other binder this one can hold it across the whole thing.
-        let this = this_ptr.as_deref_mut().map(bind_this);
+        let bound = this_ptr.as_deref_mut().map(bind_this);
+        let (this, write_back) = bound.map_or((None, false), |(v, w)| (Some(v), w));
 
         // The [`Program`]'s environment stays installed for the *call*, not only for
         // the main chunk that may precede it: the function being called can
@@ -838,7 +844,7 @@ impl<'e> Vm<'e> {
         // survives a failed call, and survives one whose result is the wrong
         // type just as much.
         if let Some(slot) = this_ptr {
-            unbind_this(slot, returned);
+            unbind_this(slot, returned, write_back);
         }
         evaluated?;
 
@@ -1545,7 +1551,7 @@ impl<'e> Vm<'e> {
                     // The receiver is moved into the frame and moved back, so a
                     // write through `this` lands in the level above — which for
                     // a chain rooted at a local is the scope entry itself.
-                    let bound = bind_this(target);
+                    let (bound, write_back) = bind_this(target);
                     let at = self.stack.len();
                     self.stack.extend(args);
                     // A chained call always starts an empty scope.
@@ -1564,7 +1570,7 @@ impl<'e> Vm<'e> {
                     self.stack.truncate(at);
                     // Before `?`: a body that mutated and then raised has
                     // already written, as it would through Rhai's pointer.
-                    unbind_this(target, returned);
+                    unbind_this(target, returned, write_back);
                     (result?, false)
                 } else {
                     let mut call_args: FnArgsVec<&mut Dynamic> = core::iter::once(&mut *target)
@@ -1628,9 +1634,9 @@ impl<'e> Vm<'e> {
         args: &mut [Dynamic],
         pos: Position,
     ) -> RhaiResultOf<(Dynamic, bool)> {
-        let (pointer, args, mut bound, has_receiver) =
+        let (pointer, args, mut bound, write_back, has_receiver) =
             if let Some(pointer) = target.clone().try_cast::<FnPtr>() {
-                (pointer, args, None, false)
+                (pointer, args, None, false, false)
             } else {
                 let Some((pointer, args)) = args.split_first_mut() else {
                     return Err(self
@@ -1641,7 +1647,8 @@ impl<'e> Vm<'e> {
                     self.engine
                         .make_type_mismatch_err::<FnPtr>(pointer.type_name(), pos)
                 })?;
-                (pointer, args, Some(bind_this(target)), true)
+                let (bound, write_back) = bind_this(target);
+                (pointer, args, Some(bound), write_back, true)
             };
 
         let curried = pointer.curry().len();
@@ -1709,7 +1716,7 @@ impl<'e> Vm<'e> {
         };
 
         if has_receiver {
-            unbind_this(target, bound);
+            unbind_this(target, bound, write_back);
         }
 
         result
@@ -2488,7 +2495,13 @@ impl<'e> Vm<'e> {
 
         // Bound once, whichever path takes it. Curried values are spliced in
         // above `at`, so the receiver's index is unaffected either way.
-        let mut bound = receiver_at.map(|index| bind_this(&mut self.stack[index]));
+        let (mut bound, write_back) = match receiver_at {
+            Some(index) => {
+                let (value, write_back) = bind_this(&mut self.stack[index]);
+                (Some(value), write_back)
+            }
+            None => (None, false),
+        };
 
         let outcome = if let Some((params, chunk)) = function {
             // Curried arguments go in front of the call's own, which is what
@@ -2532,9 +2545,11 @@ impl<'e> Vm<'e> {
         // Before `?`, as everywhere else: Rhai binds the receiver by reference,
         // so a closure that writes and then raises has already written.
         if let Some(index) = receiver_at {
-            unbind_this(&mut self.stack[index], bound);
-            let updated = self.stack[index].take();
-            self.return_receiver(program, receiver, updated, scope, frame_base)?;
+            unbind_this(&mut self.stack[index], bound, write_back);
+            if write_back {
+                let updated = self.stack[index].clone();
+                self.return_receiver(program, receiver, updated, scope, frame_base)?;
+            }
         }
 
         let value = outcome?;
