@@ -1176,11 +1176,13 @@ mod string_functions {
             return Ok(());
         }
 
+        let _ctx = ctx;
+
         // Check the size before allocating the result, so a huge
         // replacement cannot be built only to be rejected afterwards.
         #[cfg(not(feature = "unchecked"))]
         {
-            let max = ctx.engine().max_string_size();
+            let max = _ctx.engine().max_string_size();
             if max > 0 {
                 let occurrences = string.matches(find_string).count();
                 let output_len =
