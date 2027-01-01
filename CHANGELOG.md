@@ -7,6 +7,7 @@ Version 1.29.0
 Bug fixes
 ---------
 
+* Deserializing object maps into Rust maps with borrowed string keys (e.g. `BTreeMap<&str, INT>`) now works.
 * Definition files no longer contain broken type names for generic types, such as `-> EvalAltResult>>` for a fallible function or `-> Point>` for a function returning `Vec<Point>`, and a function without a return value is now written as returning `()` (thanks [`@kamalbuilds`](https://github.com/kamalbuilds) [`#1323`](https://github.com/rhaiscript/rhai/pull/1323)).
 * Deserializing an array that is too long into a tuple, tuple struct or fixed-size Rust array with `serde` is now an error, instead of silently dropping the extra items (thanks [`@kamalbuilds`](https://github.com/kamalbuilds) [`#1324`](https://github.com/rhaiscript/rhai/pull/1324)).
 * String `replace` with a string substitute now checks `max_string_size` before allocating the result, so two inputs inside the limit cannot force an allocation far beyond it (thanks [`@Antoniarliando1`](https://github.com/Antoniarliando1) [`#1322`](https://github.com/rhaiscript/rhai/pull/1322)).
