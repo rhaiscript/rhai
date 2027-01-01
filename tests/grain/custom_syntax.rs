@@ -121,6 +121,38 @@ fn engine_with_exec() -> Engine {
     engine
 }
 
+/// An input sees a constant `this` as a constant, and leaves it as one.
+#[cfg(not(any(feature = "no_function", feature = "no_index", feature = "no_object")))]
+#[test]
+fn an_input_cannot_modify_a_constant_this() {
+    let engine = engine_with_exec();
+
+    for (source, expected) in [
+        ("fn size() { exec { this.len() } } const C = [1]; C.size()", Some(1)),
+        ("fn set() { exec { this = 42; } } const C = [1]; C.set()", None),
+        ("fn add() { exec { this.push(42); } } const C = [1]; C.add()", None),
+        // ... and it remains a constant afterwards
+        ("fn size() { exec { this.len() } } const C = [1]; C.size(); C.push(42)", None),
+    ] {
+        let ast = engine.compile(source).unwrap();
+        let program = Compiler::new().compile(&ast);
+        let (mut walked, mut run) = (Scope::new(), Scope::new());
+
+        for result in [engine.eval_ast_with_scope::<Dynamic>(&mut walked, &ast), Vm::new(&engine).eval_with_scope(&mut run, &program)] {
+            match expected {
+                Some(value) => assert_eq!(result.unwrap().cast::<INT>(), value, "{source}"),
+                None => {
+                    let err = format!("{:?}", result.expect_err(source));
+                    assert!(err.contains("ErrorAssignmentToConstant") || err.contains("ErrorNonPureMethodCallOnConstant"), "{source}: {err}");
+                }
+            }
+        }
+        for scope in [&walked, &run] {
+            assert_eq!(format!("{:?}", scope.get("C").unwrap()), "[1]", "{source}");
+        }
+    }
+}
+
 #[test]
 fn block_custom_syntax_input_lowers() {
     let engine = engine_with_exec();
