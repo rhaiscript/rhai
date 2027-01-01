@@ -675,10 +675,18 @@ pub mod array_functions {
             return Ok(());
         }
 
+        // Each call can grow its item up to the limits
+        #[cfg(not(feature = "unchecked"))]
+        let mut total = (0, 0, 0);
+
         for (i, item) in array.iter_mut().enumerate() {
             let ex = [INT::try_from(i).unwrap_or(INT::MAX).into()];
 
-            let _ = map.call_raw_with_extra_args("for_each", &ctx, Some(item), [], ex, None)?;
+            let _ =
+                map.call_raw_with_extra_args("for_each", &ctx, Some(&mut *item), [], ex, None)?;
+
+            #[cfg(not(feature = "unchecked"))]
+            ctx.engine().add_data_size(&mut total, item)?;
         }
 
         Ok(())
@@ -719,9 +727,18 @@ pub mod array_functions {
 
         let mut ar = Array::with_capacity(array.len());
 
+        // Each call can return data up to the limits
+        #[cfg(not(feature = "unchecked"))]
+        let mut total = (0, 0, 0);
+
         for (i, item) in array.iter_mut().enumerate() {
             let ex = [INT::try_from(i).unwrap_or(INT::MAX).into()];
-            ar.push(map.call_raw_with_extra_args("map", &ctx, Some(item), [], ex, Some(0))?);
+            let value = map.call_raw_with_extra_args("map", &ctx, Some(item), [], ex, Some(0))?;
+
+            #[cfg(not(feature = "unchecked"))]
+            ctx.engine().add_data_size(&mut total, &value)?;
+
+            ar.push(value);
         }
 
         Ok(ar)
@@ -1511,19 +1528,28 @@ pub mod array_functions {
             return Ok(Array::new());
         }
 
+        // Each call can return data up to the limits
+        #[cfg(not(feature = "unchecked"))]
+        let mut total = (0, 0, 0);
+
         array1
             .iter_mut()
             .zip(array2)
             .enumerate()
             .map(|(i, (x, y))| {
-                map.call_raw_with_extra_args(
+                let value = map.call_raw_with_extra_args(
                     "zip",
                     &ctx,
                     None,
                     [x.clone(), y],
                     [INT::try_from(i).unwrap_or(INT::MAX).into()],
                     None,
-                )
+                )?;
+
+                #[cfg(not(feature = "unchecked"))]
+                ctx.engine().add_data_size(&mut total, &value)?;
+
+                Ok(value)
             })
             .collect()
     }

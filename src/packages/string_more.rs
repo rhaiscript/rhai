@@ -1243,19 +1243,21 @@ mod string_functions {
     ///
     /// print(text);        // prints "he(^)(^)o, wor(^)d! he(^)(^)o, foobar!"
     /// ```
-    #[rhai_fn(name = "replace")]
+    #[rhai_fn(name = "replace", return_raw)]
     pub fn replace_char_with_string(
+        ctx: NativeCallContext,
         string: &mut ImmutableString,
         find_character: char,
         substitute_string: &str,
-    ) {
-        if string.is_empty() {
-            return;
-        }
-
-        *string = string
-            .replace(&find_character.to_string(), substitute_string)
-            .into();
+    ) -> RhaiResultOf<()> {
+        // The result can be as large as both strings multiplied together, so this needs the same
+        // size check as replacing a string
+        replace(
+            ctx,
+            string,
+            find_character.encode_utf8(&mut [0; 4]),
+            substitute_string,
+        )
     }
     /// Replace all occurrences of the specified character in the string with another character.
     ///

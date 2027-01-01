@@ -543,12 +543,18 @@ fn test_replace_max_string_size() {
 
     // Within the limit still works.
     assert_eq!(engine.eval::<String>(r#"let x = "hello"; x.replace("l", "L"); x"#).unwrap(), "heLLo");
+    assert_eq!(engine.eval::<String>(r#"let x = "aaaaa"; x.replace('a', "bb"); x"#).unwrap(), "bbbbbbbbbb");
 
     // The result would exceed the limit: error before allocating it,
     // and the original string is left unchanged.
     for script in [r#"let x = "aaaaaaaaaa"; x.replace("a", "bbbbbbbbbb"); x"#, r#"let x = "aaaaaaaaaa"; x.replace("", "bbbbbbbbbb"); x"#] {
         assert!(matches!(*engine.run(script).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)), "{script}");
     }
+
+    let mut scope = rhai::Scope::new();
+    scope.push("x", "aaaaa");
+    assert!(matches!(*engine.run_with_scope(&mut scope, r#"x.replace('a', "bbb")"#).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
+    assert_eq!(scope.get_value::<String>("x").unwrap(), "aaaaa");
 }
 
 #[test]
@@ -559,4 +565,45 @@ fn test_blob_char_assignment_size() {
 
     assert_eq!(engine.eval::<rhai::Blob>("let b = blob(1); b += 'é'; b").unwrap(), [0, 0xc3, 0xa9]);
     assert!(matches!(*engine.run("let b = blob(2); b += 'é';").unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
+}
+
+#[test]
+#[cfg(not(feature = "no_index"))]
+#[cfg(not(feature = "no_object"))]
+#[cfg(not(feature = "no_function"))]
+fn test_callbacks_data_size() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+
+    let mut engine = Engine::new();
+    engine.register_fn("grow", move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+        vec![rhai::Dynamic::UNIT; 10]
+    });
+    engine.set_max_array_size(50);
+
+    const ARRAY: &str = "let x = []; x.pad(20, 0);";
+    const MAP: &str = "let x = #{}; for i in 0..20 { x[`k${i}`] = 0; }";
+
+    let scripts = [
+        format!("{ARRAY} fn f(v) {{ grow() }} x.map(f)"),
+        format!("{ARRAY} fn f(a, b) {{ grow() }} x.zip(x, f)"),
+        format!("{ARRAY} fn f() {{ this = grow(); }} x.for_each(f)"),
+        format!("{MAP} fn f(k, v) {{ grow() }} x.map(f)"),
+    ];
+
+    // 6 calls return more than 50 items, so it must stop there instead of calling for all 20 items
+    for script in scripts {
+        calls.store(0, Ordering::Relaxed);
+        assert!(matches!(*engine.run(&script).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)), "{script}");
+        assert_eq!(calls.load(Ordering::Relaxed), 6, "{script}");
+    }
+
+    // Data within the limits still works, no matter how many times
+    engine
+        .run("let x = [[1, 2, 3, 4], [5, 6, 7, 8]]; for i in 0..100 { x.for_each(|| this = [this[0], 2, 3, 4]); }")
+        .unwrap();
 }

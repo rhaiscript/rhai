@@ -341,18 +341,24 @@ mod map_functions {
 
         let mut result = Map::new();
 
+        // Each call can return data up to the limits
+        #[cfg(not(feature = "unchecked"))]
+        let mut total = (0, 0, 0);
+
         for (key, item) in map.iter_mut() {
-            result.insert(
-                key.clone(),
-                mapper.call_raw_with_extra_args(
-                    "map",
-                    &ctx,
-                    Some(item),
-                    [key.into()],
-                    [],
-                    Some(1),
-                )?,
-            );
+            let value = mapper.call_raw_with_extra_args(
+                "map",
+                &ctx,
+                Some(item),
+                [key.into()],
+                [],
+                Some(1),
+            )?;
+
+            #[cfg(not(feature = "unchecked"))]
+            ctx.engine().add_data_size(&mut total, &value)?;
+
+            result.insert(key.clone(), value);
         }
 
         Ok(result)
