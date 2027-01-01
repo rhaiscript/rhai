@@ -956,3 +956,38 @@ fn test_serde_borrowed_map_keys() {
         assert_eq!(from_dynamic::<BTreeMap<String, INT>>(&value).unwrap(), BTreeMap::from([(key.to_string(), 42)]));
     }
 }
+
+#[test]
+#[cfg(not(feature = "no_index"))]
+fn test_serde_de_blob() {
+    let engine = Engine::new();
+    let blob = engine.eval::<Dynamic>("let x = blob(3, 200); x[1] = 0; x").unwrap();
+
+    assert_eq!(from_dynamic::<Vec<u8>>(&blob).unwrap(), [200, 0, 200]);
+    assert_eq!(from_dynamic::<[u8; 3]>(&blob).unwrap(), [200, 0, 200]);
+    assert_eq!(from_dynamic::<(u8, u8, u8)>(&blob).unwrap(), (200, 0, 200));
+    assert_eq!(from_dynamic::<Vec<INT>>(&blob).unwrap(), [200, 0, 200]);
+    assert_eq!(from_dynamic::<&[u8]>(&blob).unwrap(), [200, 0, 200]);
+    assert!(from_dynamic::<Dynamic>(&blob).unwrap().is_blob());
+
+    // Same errors as for an array
+    assert!(from_dynamic::<Vec<i8>>(&blob).is_err());
+    assert!(from_dynamic::<[u8; 4]>(&blob).is_err());
+    let err = from_dynamic::<[u8; 2]>(&blob).unwrap_err().to_string();
+    assert!(err.contains("invalid length 3, expected 2 elements in sequence"), "{err}");
+
+    let empty = Dynamic::from_blob(Vec::new());
+    assert!(from_dynamic::<Vec<u8>>(&empty).unwrap().is_empty());
+
+    #[cfg(not(feature = "no_object"))]
+    {
+        #[derive(Debug, PartialEq, Eq, Deserialize)]
+        struct Packet {
+            id: INT,
+            data: Vec<u8>,
+        }
+
+        let packet = engine.eval::<Dynamic>("#{ id: 42, data: blob(2, 0xff) }").unwrap();
+        assert_eq!(from_dynamic::<Packet>(&packet).unwrap(), Packet { id: 42, data: vec![0xff, 0xff] });
+    }
+}
