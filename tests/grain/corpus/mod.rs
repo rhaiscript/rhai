@@ -24,13 +24,10 @@ pub struct Case {
 
 /// A host type with a getter, a setter, an indexer and both kinds of method.
 ///
-/// Registered so the corpus can reach the one part of the chain walker that is
-/// conservative rather than exact. Arrays and maps hand out references, so a
-/// mutation partway down a chain lands in them and nothing needs writing back.
-/// A getter hands back a *value*, so `w.inner.level = 1` mutates a temporary
-/// and the setter is the only way home — and Rhai decides whether to call it
-/// from `func.is_method()`, which the VM cannot see and therefore approximates.
-/// Without a host type in the engine, nothing here is ever exercised.
+/// Arrays and maps hand out references, so a mutation partway down a chain
+/// lands in them. A getter hands back a *value*, so `w.inner.level = 1`
+/// mutates a temporary and the setter is the only way home. Without a host
+/// type in the engine, nothing here is ever exercised.
 /// Held as `INT` rather than `i64` throughout: `only_i32` narrows the script
 /// integer, and a host type registered against the wider one would take a type
 /// no script under that build can produce.
@@ -245,6 +242,8 @@ fn applies_to_this_build(name: &str) -> bool {
             | "call_style_receiver_is_also_an_argument"
             | "call_style_receiver_twice_over"
             | "call_style_shared_receiver"
+            | "this_reassigns_string_slice"
+            | "fn_ptr_curried_native_call"
             | "chain_index_coalesce"
             | "closure_call_mutates_an_array"
             | "closure_filter_binds_this"
@@ -370,6 +369,7 @@ fn applies_to_this_build(name: &str) -> bool {
                 | "fn_ptr_bare_name_with_eval"
                 | "fn_ptr_call"
                 | "fn_ptr_curried"
+                | "fn_ptr_curried_native_call"
                 | "fn_ptr_from_dynamic_name"
                 | "fn_ptr_to_native"
                 | "host_string_index_property_get_fallback"
@@ -569,6 +569,9 @@ pub const CASES: &[Case] = &[
     // A script method mutating its receiver: `this` is bound by reference, so
     // the write has to land back in the caller's variable.
     case("fn_mutating_method", "fn double() { this *= 2; } let v = 21; v.double(); v"),
+    // Script methods mutate their receiver copy without triggering write-back
+    // through the indexed slice.
+    case("this_reassigns_string_slice", r#"fn up() { this = "ZZ"; } let s = "hello"; s[1..3].up(); s"#),
     case("top_level_return", "let x = 5; if x > 0 { return x * 2; } 0"),
     // A script function this compiler could not lower still runs — Rhai finds
     // it in `global.lib` — and it must run in a scope of its own. Handing it
@@ -637,6 +640,9 @@ pub const CASES: &[Case] = &[
     // A pointer to a native function goes to Rhai's own dispatch rather than
     // to a chunk of ours.
     case("fn_ptr_to_native", "let n = \"ab\" + \"s\"; let f = Fn(n); f.call(-7)"),
+    // `call` on a variable receiver dispatches through the curried native
+    // pointer and must write the mutation back to the array.
+    case("fn_ptr_curried_native_call", r#"let a = [1]; a.call(curry(Fn("push"), 2)); a"#),
     // Deliberately absent: `let x = 1; x.call(2)`. That is not an error in
     // Rhai — a non-pointer target means the *argument* is the pointer and the
     // target is `this` — and the VM reproduces the behaviour, but not the

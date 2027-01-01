@@ -64,6 +64,14 @@
 //! # Ok::<_, Box<rhai::EvalAltResult>>(())
 //! ```
 //!
+//! # Script Methods and Getter-Returned Values
+//!
+//! Like the AST walker, script-method calls do not automatically write values
+//! returned by custom property or index getters back through their setters.
+//! Changes to `this` therefore affect only the returned temporary. To persist
+//! them, assign the value back explicitly. Variables and elements referenced
+//! directly in built-in arrays or maps can still be modified through `this`.
+//!
 //! # Residual Fragments
 //!
 //! Coverage is total from the start, by construction rather than by effort.
