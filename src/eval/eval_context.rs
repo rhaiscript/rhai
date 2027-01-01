@@ -257,8 +257,8 @@ impl<'a, 's, 'ps, 'g, 'c, 't> EvalContext<'a, 's, 'ps, 'g, 'c, 't> {
                     .map_or((None, false), |(v, w)| (Some(v), w));
                 let mut vm = crate::grain::Vm::with_global_state(self.engine, global);
 
-                let (result, new_this) = vm
-                    .run_custom_syntax_expression_chunk(program, chunk, base, self.scope, bound);
+                let (result, new_this) =
+                    vm.run_custom_syntax_expression_chunk(program, chunk, base, self.scope, bound);
 
                 // Write back the `this` pointer value.
                 if let Some(this_ptr) = self.this_ptr.as_deref_mut() {
