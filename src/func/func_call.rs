@@ -437,6 +437,7 @@ impl Engine {
                                                     func: Shared::new(f),
                                                     has_context,
                                                     is_pure: false,
+                                                    const_compat: false,
                                                     is_volatile: false,
                                                 },
                                                 source: None,
@@ -450,6 +451,7 @@ impl Engine {
                                             func: Shared::new(f),
                                             has_context,
                                             is_pure: true,
+                                            const_compat: false,
                                             is_volatile: false,
                                         },
                                         source: None,
@@ -534,6 +536,7 @@ impl Engine {
             }
 
             let is_method = func.is_method();
+            let is_pure = func.is_pure();
 
             // Push a new call stack frame
             #[cfg(feature = "debugging")]
@@ -575,7 +578,10 @@ impl Engine {
                 .then(|| (self, name, source.as_deref(), &*global, pos).into());
 
             let mut _result = match func {
-                f if !f.is_pure() && args.get(0).map_or(false, |v| v.is_read_only()) => {
+                f if !is_pure
+                    && !f.is_constants_compatible()
+                    && args.get(0).map_or(false, |v| v.is_read_only()) =>
+                {
                     Err(ERR::ErrorNonPureMethodCallOnConstant(name.to_string(), pos).into())
                 }
                 RhaiFunc::Plugin { func } => func.call(context, args),
@@ -645,7 +651,7 @@ impl Engine {
                     }
                     (Dynamic::UNIT, false)
                 }
-                _ => (result, is_method),
+                _ => (result, is_method && !is_pure),
             });
         }
 
@@ -862,6 +868,7 @@ impl Engine {
 
                     self.call_script_fn(global, caches, scope, None, env, fn_def, args, true, pos)
                 }
+                // Scripted methods do not trigger getter/setter write-back.
                 .map(|r| (r, false));
             }
         }
@@ -1010,7 +1017,11 @@ impl Engine {
                 self.call_script_fn(global, _caches, scope, None, env, fn_def, args, true, pos)
             }
 
-            Some(f) if !f.is_pure() && args[0].is_read_only() => {
+            Some(f)
+                if !f.is_pure()
+                    && !f.is_constants_compatible()
+                    && args.get(0).map_or(false, |v| v.is_read_only()) =>
+            {
                 Err(ERR::ErrorNonPureMethodCallOnConstant(fn_name.to_string(), pos).into())
             }
 

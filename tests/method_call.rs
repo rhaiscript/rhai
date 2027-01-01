@@ -35,6 +35,17 @@ fn test_method_call_style() {
     assert_eq!(engine.eval::<INT>("let x = -123; x.abs(); x").unwrap(), -123);
 }
 
+#[test]
+#[cfg(not(feature = "no_function"))]
+#[cfg(not(feature = "no_index"))]
+#[cfg(not(feature = "no_object"))]
+fn test_method_call_purity_write_back() {
+    let engine = Engine::new();
+
+    assert_eq!(engine.eval::<String>("fn up() { this = \"ZZ\"; } let s = \"hello\"; s[1..3].up(); s").unwrap(), "hello");
+    assert!(engine.eval::<bool>("let a = [1]; a.call(curry(Fn(\"push\"), 2)); a == [1, 2]").unwrap());
+}
+
 #[cfg(not(feature = "no_optimize"))]
 #[test]
 fn test_method_call_with_full_optimization() {

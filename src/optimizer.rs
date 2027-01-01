@@ -1002,7 +1002,6 @@ fn can_fold_missing_property(engine: &Engine) -> bool {
     if engine.missing_map_property.is_some() {
         return false;
     }
-
     !engine.fail_on_invalid_map_property()
 }
 

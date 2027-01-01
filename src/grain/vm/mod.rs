@@ -1687,10 +1687,7 @@ impl<'e> Vm<'e> {
             self.stack.truncate(at);
             bound = returned;
             result.map(|out| (out, false))
-        } else if !linked
-            && matches!(pointer.typ, FnPtrType::Normal)
-            && (!has_receiver || curried == 0)
-        {
+        } else if !linked && matches!(pointer.typ, FnPtrType::Normal) {
             let mut values: FnArgsVec<Dynamic> = pointer
                 .curry()
                 .iter()
@@ -1805,16 +1802,16 @@ impl<'e> Vm<'e> {
             self.walk_chain(program, chain, rest, item.as_mut(), operands, value, pos)?
         };
 
-        // Bit-fields, string characters and BLOB bytes cannot be pointed at
-        // directly, so `Target` carries a copy and this is what puts it back.
-        item.propagate_changed_value(pos)?;
+        if changed {
+            item.propagate_changed_value(pos)?;
 
-        if temp && changed {
-            // The element was a temporary — a custom indexer's — so the setter
-            // is the only way back.
-            let mut updated = item.take_or_clone();
-            let mut index = index_for_setter.expect("a read returns before here");
-            self.call_indexer_set(target, &mut index, &mut updated, bracket)?;
+            if temp {
+                // The element was a temporary — a custom indexer's — so the setter
+                // is the only way back.
+                let mut updated = item.take_or_clone();
+                let mut index = index_for_setter.expect("a read returns before here");
+                self.call_indexer_set(target, &mut index, &mut updated, bracket)?;
+            }
         }
 
         Ok(Indexed::Done(out, changed))
@@ -2045,7 +2042,9 @@ impl<'e> Vm<'e> {
             } else {
                 let (out, changed) =
                     self.walk_chain(program, chain, rest, target, operands, value, pos)?;
-                item.propagate_changed_value(pos)?;
+                if changed {
+                    item.propagate_changed_value(pos)?;
+                }
                 return Ok((out, changed));
             }
         }
