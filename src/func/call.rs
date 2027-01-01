@@ -69,7 +69,7 @@ impl Engine {
         first_arg_pos: Position,
         pos: Position,
     ) -> RhaiResultOf<(Dynamic, bool)> {
-        let (result, updated) = match fn_name {
+        match fn_name {
             // Handle fn_ptr.call(...)
             KEYWORD_FN_PTR_CALL if target.as_ref().is_fnptr() => {
                 let fn_ptr = target.as_ref().read_lock::<FnPtr>().unwrap();
@@ -276,7 +276,7 @@ impl Engine {
             // Handle var.is_shared()
             #[cfg(not(feature = "no_closure"))]
             crate::engine::KEYWORD_IS_SHARED if call_args.is_empty() => {
-                return Ok((target.is_shared().into(), false));
+                Ok((target.is_shared().into(), false))
             }
 
             _ => {
@@ -421,14 +421,7 @@ impl Engine {
                     _ => unreachable!(),
                 }
             }
-        }?;
-
-        // Propagate the changed value back to the source if necessary
-        if updated {
-            target.propagate_changed_value(pos)?;
         }
-
-        Ok((result, updated))
     }
 
     /// Call a function in normal function-call style.
