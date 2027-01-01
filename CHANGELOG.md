@@ -7,7 +7,7 @@ Version 1.28.2
 Bug fixes
 ---------
 
-* Assigning to a string range that ends before it starts (e.g. `s[1..-1] = "***"` when `s` has only one character) no longer duplicates characters (thanks [`@Ibrahem-al`](https://github.com/Ibrahem-al)).
+* Assigning to a string range that ends before it starts (e.g. `s[1..-1] = "***"` when `s` has only one character) no longer duplicates characters (thanks [`@Ibrahem-al`](https://github.com/Ibrahem-al) [`#1336`](https://github.com/rhaiscript/rhai/pull/1336)).
 * In Rhai Grain, a callback or a custom syntax input can no longer modify a constant through `this` (e.g. `X.map(|| { this += 1; this })`). It now raises an error, like the AST walker (thanks [`@alex00010`](https://github.com/alex00010) [`#1333`](https://github.com/rhaiscript/rhai/pull/1333)).
 
 
