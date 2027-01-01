@@ -192,3 +192,20 @@ fn test_blobs_write_string() {
     assert_eq!(engine.eval::<Blob>(r#"let x = blob(10, 0); write_utf8(x, 3..9, "❤❤❤❤"); x"#).unwrap(), "\0\0\0\u{2764}\u{2764}\0".as_bytes());
     assert_eq!(engine.eval::<Blob>(r#"let x = blob(10, 0); write_utf8(x, 3..7, "❤❤❤❤"); x"#).unwrap(), vec![0, 0, 0, 226, 157, 164, 226, 0, 0, 0]);
 }
+
+#[test]
+fn test_blobs_byte_bits() {
+    let engine = Engine::new();
+
+    for (script, expected) in [
+        ("let x = blob(3, 0); x[1][0] = true; x", vec![0, 1, 0]),
+        ("let x = blob(3, 0); x[1][4..8] = 5; x", vec![0, 0x50, 0]),
+        ("let x = blob(3, 1); x[1][0..=3] += 5; x", vec![1, 6, 1]),
+        ("let x = blob(3, 0xff); x[-1][0] = false; x", vec![0xff, 0xff, 0xfe]),
+        ("let x = [blob(3, 0)]; x[0][1][0] = true; x[0]", vec![0, 1, 0]),
+    ] {
+        assert_eq!(engine.eval::<Blob>(script).unwrap(), expected, "{script}");
+    }
+
+    assert!(engine.eval::<Blob>("const X = blob(3, 0); X[1][0] = true; X").is_err());
+}
