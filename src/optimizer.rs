@@ -954,13 +954,16 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
             state.set_dirty();
             *stmt = Stmt::Noop(Position::NONE);
         }
-        // Share constants
+        // Share constants of an external scope
         #[cfg(not(feature = "no_closure"))]
         Stmt::Share(x) => {
             let orig_len = x.len();
 
             if state.propagate_constants {
-                x.retain(|(v, _)| state.find_literal_constant(v.as_str()).is_none());
+                // Keep the constants defined in this script, because the closure captures them.
+                x.retain(|(v, index)| {
+                    index.is_some() || state.find_literal_constant(v.as_str()).is_none()
+                });
 
                 if x.len() != orig_len {
                     state.set_dirty();
@@ -1419,6 +1422,17 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             fn_ptr.extend(x.args.iter().skip(1).map(|arg_expr| arg_expr.get_literal_value(None).unwrap()));
             state.set_dirty();
             *expr = Expr::DynamicConstant(Box::new(fn_ptr.into()), *pos);
+        }
+
+        // Closure capturing variables - a constant defined in this script must stay a variable,
+        // otherwise the closure gets a copy of its value that can be modified.
+        #[cfg(not(feature = "no_closure"))]
+        Expr::FnCall(x, ..) if x.name == KEYWORD_FN_PTR_CURRY
+                                && matches!(x.args.first(), Some(Expr::DynamicConstant(v, ..)) if v.read_lock::<FnPtr>().map_or(false, |f| f.is_anonymous()))
+        => {
+            x.args.iter_mut().skip(1)
+                .filter(|arg_expr| !matches!(arg_expr, Expr::Variable(v, ..) if v.0.is_some()))
+                .for_each(|arg_expr| optimize_expr(arg_expr, state, false));
         }
 
         // Do not call some special keywords that may have side effects
