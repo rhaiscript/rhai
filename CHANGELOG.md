@@ -1,8 +1,10 @@
 Rhai Release Notes
 ==================
 
-Version 1.29.0
+Version 1.28.1
 ==============
+
+The bug fixes keep coming...
 
 Bug fixes
 ---------
