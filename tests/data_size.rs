@@ -180,7 +180,7 @@ fn test_max_array_size() {
         EvalAltResult::ErrorDataTooLarge(..)
     ));
 
-    #[cfg(not(feature = "no_index"))]
+    #[cfg(not(feature = "no_object"))]
     assert_eq!(
         engine
             .eval::<INT>(
