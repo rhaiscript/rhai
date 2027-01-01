@@ -624,7 +624,7 @@ impl<'de, K: Iterator<Item = &'de str>, V: Iterator<Item = &'de Dynamic>> serde:
         // Deserialize each `Identifier` key coming out of the keys iterator.
         self.keys
             .next()
-            .map(<_>::into_deserializer)
+            .map(serde::de::value::BorrowedStrDeserializer::new)
             .map_or(Ok(None), |d| seed.deserialize(d).map(Some))
     }
 

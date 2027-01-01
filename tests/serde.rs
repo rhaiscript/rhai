@@ -942,3 +942,17 @@ fn test_serde_de_array_too_long() {
     assert_eq!(from_dynamic::<(INT, INT, INT)>(&array).unwrap(), (1, 2, 3));
     assert_eq!(from_dynamic::<Vec<INT>>(&array).unwrap(), [1, 2, 3]);
 }
+
+#[cfg(not(feature = "no_object"))]
+#[test]
+fn test_serde_borrowed_map_keys() {
+    use std::collections::BTreeMap;
+
+    for key in ["", "name", "café"] {
+        let value = to_dynamic(BTreeMap::from([(key, 42 as INT)])).unwrap();
+        let result = from_dynamic::<BTreeMap<&str, INT>>(&value);
+        println!("from_dynamic::<BTreeMap<&str, INT>>({key:?}: 42) = {result:?}");
+        assert_eq!(result.unwrap(), BTreeMap::from([(key, 42)]));
+        assert_eq!(from_dynamic::<BTreeMap<String, INT>>(&value).unwrap(), BTreeMap::from([(key.to_string(), 42)]));
+    }
+}
