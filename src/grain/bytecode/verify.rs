@@ -672,7 +672,7 @@ fn required_caps(op: &Op, pools: &Pools) -> Caps {
         Op::CustomSyntax(..) => Caps::CUSTOM_SYNTAX,
 
         Op::ExportLocal { .. } | Op::ExportNamed { .. } => Caps::EXPORT,
-        Op::Import { .. } => Caps::IMPORT,
+        Op::Import { .. } | Op::UnwindImports(..) => Caps::IMPORT,
         Op::LoadNamed(name) => {
             #[cfg(not(feature = "no_module"))]
             let is_qualified = pools
@@ -772,6 +772,7 @@ fn effect(op: &Op, pools: &Pools) -> (usize, usize, usize) {
 
         Op::Jump(..)
         | Op::UnwindTo(..)
+        | Op::UnwindImports(..)
         | Op::Tick
         | Op::Checkpoint
         | Op::Statement { .. }

@@ -191,6 +191,8 @@ pub mod tag {
     pub const EXPORT_NAMED: u8 = 0x4e;
     /// [`Op::Import`](super::Op::Import).
     pub const IMPORT: u8 = 0x4f;
+    /// [`Op::UnwindImports`](super::Op::UnwindImports).
+    pub const UNWIND_IMPORTS: u8 = 0x50;
 }
 
 /// How wide each tag's instruction is, with 0 for the tags that are not one.
@@ -271,6 +273,7 @@ static WIDTHS: [u8; 256] = {
     widths[tag::EXPORT_LOCAL as usize] = 5;
     widths[tag::EXPORT_NAMED as usize] = 5;
     widths[tag::IMPORT as usize] = 3;
+    widths[tag::UNWIND_IMPORTS as usize] = 3;
 
     #[cfg(not(feature = "no_ast"))]
     {
@@ -720,6 +723,10 @@ pub fn assemble(ops: &[Op]) -> Result<(Vec<u8>, Vec<u32>), AssembleError> {
                 code.push(tag::IMPORT);
                 code.extend_from_slice(&small(*alias as usize, "names")?.to_le_bytes());
             }
+            Op::UnwindImports(count) => {
+                code.push(tag::UNWIND_IMPORTS);
+                code.extend_from_slice(&small(*count as usize, "imports")?.to_le_bytes());
+            }
 
             #[cfg(not(feature = "no_ast"))]
             Op::EvalAst {
@@ -837,7 +844,7 @@ fn encoded_width(op: &Op) -> usize {
             Some(_) => 5,
         },
 
-        Op::Import { .. } => 3,
+        Op::Import { .. } | Op::UnwindImports(..) => 3,
 
         #[cfg(not(feature = "no_ast"))]
         Op::EvalAst { .. } => 3,
@@ -1091,6 +1098,7 @@ pub fn decode(code: &[u8], at: usize) -> Option<Op> {
         tag::IMPORT => Op::Import {
             alias: u32::from(small(1)?),
         },
+        tag::UNWIND_IMPORTS => Op::UnwindImports(u32::from(small(1)?)),
 
         #[cfg(not(feature = "no_ast"))]
         tag::EVAL_AST => Op::EvalAst {
@@ -1280,6 +1288,7 @@ mod tests {
             Op::AssignThis { op: Some(6) },
             Op::Rotate(3),
             Op::UnwindTo(6),
+            Op::UnwindImports(2),
             Op::Tick,
             Op::Statement { depth: 2 },
             Op::CustomSyntax(2),
