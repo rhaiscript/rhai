@@ -749,3 +749,46 @@ fn test_arrays_equality_nested_custom_type() {
     engine.register_fn("==", |_: Custom, _: Custom| true);
     assert!(engine.eval::<bool>("[[custom()]] == [[custom()]]").unwrap());
 }
+
+#[test]
+#[cfg(not(feature = "no_function"))]
+fn test_array_dedup_errors() {
+    let engine = Engine::new();
+
+    assert!(engine
+        .eval::<bool>(
+            r#"
+                let x = [1, 1, 2, 3];
+                let caught = "";
+                try {
+                    dedup(x, |a, b| if b == 2 { throw "boom" } else { a == b });
+                } catch (err) {
+                    caught = err;
+                }
+                caught == "boom" && x == [1, 1, 2, 3]
+            "#,
+        )
+        .unwrap());
+
+    let _ = engine.eval::<()>("let x = [1, 2]; dedup(x, |a, b| 1 / 0);").unwrap_err();
+    let _ = engine.eval::<()>("let x = [1, 2]; dedup(x, |a, b| no_such_fn(a, b));").unwrap_err();
+
+    #[cfg(not(feature = "unchecked"))]
+    {
+        let mut engine = Engine::new();
+        engine.set_max_operations(50);
+
+        assert!(matches!(*engine.eval::<()>("let x = [1, 2, 3]; dedup(x, |a, b| loop {});").unwrap_err(), rhai::EvalAltResult::ErrorTooManyOperations(..)));
+    }
+
+    assert_eq!(engine.eval::<Array>(r#"let x = [1, "a", "a", 2, 2]; dedup(x); x"#).unwrap().len(), 3);
+    assert_eq!(
+        engine
+            .eval::<Dynamic>(r#"let x = [1, 2, 2]; dedup(x, Fn("no_such_fn")); x"#)
+            .unwrap()
+            .into_typed_array::<INT>()
+            .unwrap(),
+        [1, 2, 2]
+    );
+    assert_eq!(engine.eval::<Dynamic>("let x = [1, 2, 2]; dedup(x, |a| a == 1); x").unwrap().into_typed_array::<INT>().unwrap(), [1, 2, 2]);
+}
