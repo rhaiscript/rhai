@@ -186,6 +186,15 @@ fn test_string_index() {
 }
 #[cfg(not(feature = "no_index"))]
 #[test]
+fn test_string_slice_empty_assignment() {
+    let engine = Engine::new();
+
+    // A range with end < start is empty, so the text is inserted at the start of the range
+    assert_eq!(engine.eval::<String>(r#"let y = "a"; y[1..-1] = "***"; y"#).unwrap(), "a***");
+    assert_eq!(engine.eval::<String>(r#"let y = "hello"; y[3..=1] = "X"; y"#).unwrap(), "helXlo");
+}
+#[cfg(not(feature = "no_index"))]
+#[test]
 fn test_string_index_negative_set() {
     let engine = Engine::new();
 
