@@ -18,9 +18,10 @@ fn test_map_template_size() {
     scope.push("input", "abc");
     for source in [r#"#{ a: "abc", b: "def" }"#, r#"#{ a: "abc", b: input }"#, "#{ a: input, b: input }"] {
         let ast = engine.compile(source).unwrap();
-        engine.set_max_string_size(6);
+        // Aggregate string size includes the property names: 2 + 3 + 3.
+        engine.set_max_string_size(8);
         assert_eq!(engine.eval_ast_with_scope::<Map>(&mut scope, &ast).unwrap().len(), 2);
-        engine.set_max_string_size(5);
+        engine.set_max_string_size(7);
         assert!(matches!(*engine.eval_ast_with_scope::<Map>(&mut scope, &ast).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
         engine.set_max_string_size(0);
     }
@@ -559,4 +560,79 @@ fn test_blob_char_assignment_size() {
 
     assert_eq!(engine.eval::<rhai::Blob>("let b = blob(1); b += 'é'; b").unwrap(), [0, 0xc3, 0xa9]);
     assert!(matches!(*engine.run("let b = blob(2); b += 'é';").unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
+}
+
+#[test]
+#[cfg(not(feature = "no_object"))]
+fn test_aggregate_size_includes_map_keys_and_curry() {
+    let mut engine = Engine::new();
+    engine.set_max_string_size(100);
+    engine.set_max_map_size(100);
+    #[cfg(not(feature = "no_index"))]
+    engine.set_max_array_size(100);
+    engine.set_max_operations(1_000_000);
+
+    // Clean controls: small keys and a small curried argument stay legal.
+    assert_eq!(
+        engine
+            .eval::<INT>(
+                r#"
+                    fn id(x) { x.len() }
+                    let m = #{};
+                    for i in 0..10 { m["k" + i] = i; }
+                    m.len() + Fn("id").curry("abc").call()
+                "#
+            )
+            .unwrap(),
+        13
+    );
+
+    // 90 keys of about 92 bytes each: every key is under the string limit
+    // and the map is under the map limit, but the aggregate string size
+    // held by the map is far over the string limit.
+    assert!(matches!(
+        *engine
+            .run(
+                r#"
+                    let m = #{};
+                    let k = "";
+                    for i in 0..9 { k += "0123456789"; }
+                    for i in 0..90 { m[k + i] = 1; }
+                "#
+            )
+            .unwrap_err(),
+        EvalAltResult::ErrorDataTooLarge(..)
+    ));
+
+    // The same aggregate held in curried arguments of function pointers.
+    assert!(matches!(
+        *engine
+            .run(
+                r#"
+                    fn id(x) { x.len() }
+                    let s = "";
+                    for i in 0..9 { s += "0123456789"; }
+                    let f = Fn("id");
+                    for i in 0..90 { f = f.curry(s + i); }
+                "#
+            )
+            .unwrap_err(),
+        EvalAltResult::ErrorDataTooLarge(..)
+    ));
+
+    #[cfg(not(feature = "no_index"))]
+    assert!(matches!(
+        *engine
+            .run(
+                r#"
+                    fn id(x) { x.len() }
+                    let s = "";
+                    for i in 0..9 { s += "0123456789"; }
+                    let a = [];
+                    for i in 0..90 { a.push(Fn("id").curry(s + i)); }
+                "#
+            )
+            .unwrap_err(),
+        EvalAltResult::ErrorDataTooLarge(..)
+    ));
 }

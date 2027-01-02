@@ -39,6 +39,12 @@ pub fn calc_array_sizes(array: &crate::Array) -> (usize, usize, usize) {
                 sx += s;
             }
             Union::Str(ref s, ..) => sx += s.len(),
+            Union::FnPtr(ref f, ..) => {
+                let (a, m, s) = calc_curry_sizes(f);
+                ax += a;
+                mx += m;
+                sx += s;
+            }
             #[cfg(not(feature = "no_closure"))]
             Union::Shared(..) => {
                 unreachable!("shared values discovered within data")
@@ -59,9 +65,12 @@ pub fn calc_array_sizes(array: &crate::Array) -> (usize, usize, usize) {
 #[cfg(not(feature = "no_object"))]
 #[inline]
 pub fn calc_map_sizes(map: &crate::Map) -> (usize, usize, usize) {
-    let (mut ax, mut mx, mut sx) = (0, map.len(), 0);
+    let (mut ax, mut mx, mut sx): (usize, usize, usize) = (0, map.len(), 0);
 
-    for value in map.values() {
+    for (key, value) in map.iter() {
+        // Property names are owned strings held by the map, so they count
+        // towards the aggregate string size just like string values do.
+        sx = sx.saturating_add(key.len());
         match value.0 {
             #[cfg(not(feature = "no_index"))]
             Union::Array(ref a, ..) => {
@@ -79,12 +88,51 @@ pub fn calc_map_sizes(map: &crate::Map) -> (usize, usize, usize) {
                 sx += s;
             }
             Union::Str(ref s, ..) => sx += s.len(),
+            Union::FnPtr(ref f, ..) => {
+                let (a, m, s) = calc_curry_sizes(f);
+                ax += a;
+                mx += m;
+                sx += s;
+            }
             #[cfg(not(feature = "no_closure"))]
             Union::Shared(..) => {
                 unreachable!("shared values discovered within data")
             }
             _ => (),
         }
+    }
+
+    (ax, mx, sx)
+}
+
+/// Recursively calculate the sizes of the curried arguments of a function
+/// pointer. Curried arguments are owned values, so they count towards the
+/// aggregate sizes just like array elements do.
+#[inline]
+pub fn calc_curry_sizes(fn_ptr: &crate::FnPtr) -> (usize, usize, usize) {
+    let (mut ax, mut mx, mut sx) = (0, 0, 0);
+
+    for value in fn_ptr.curry() {
+        ax += 1;
+
+        // Curried arguments may be shared captured values; count the
+        // value behind the shared cell. A cell that is already locked is
+        // part of the container currently being measured (for example a
+        // closure stored in the map it captures), so it is not counted
+        // again and must not be unwrapped.
+        #[cfg(not(feature = "no_closure"))]
+        let (a, m, s) = match value.0 {
+            Union::Shared(..) => match value.read_lock::<Dynamic>() {
+                Some(inner) => calc_data_sizes(&inner, true),
+                None => (0, 0, 0),
+            },
+            _ => calc_data_sizes(value, true),
+        };
+        #[cfg(feature = "no_closure")]
+        let (a, m, s) = calc_data_sizes(value, true);
+        ax += a;
+        mx += m;
+        sx += s;
     }
 
     (ax, mx, sx)
@@ -107,6 +155,7 @@ pub fn calc_data_sizes(value: &Dynamic, _top: bool) -> (usize, usize, usize) {
         #[cfg(not(feature = "no_object"))]
         Union::Map(ref map, ..) => calc_map_sizes(map),
         Union::Str(ref s, ..) => (0, 0, s.len()),
+        Union::FnPtr(ref f, ..) => calc_curry_sizes(f),
         #[cfg(not(feature = "no_closure"))]
         Union::Shared(..) if _top => calc_data_sizes(&value.read_lock::<Dynamic>().unwrap(), true),
         #[cfg(not(feature = "no_closure"))]
