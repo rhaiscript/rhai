@@ -12,7 +12,7 @@ Bug fixes
 Enhancements
 ------------
 
-* `Engine::compact_script_keep_lines` is added which compacts a script like `Engine::compact_script`, but keeps every token on its line, so an error in the compacted script has the right line number.
+* `Engine::compact_script_keep_lines` is added which compacts a script like `Engine::compact_script`, but keeps every token on its line, so an error in the compacted script has the right line number (thanks [`@yuvalrakavy`](https://github.com/yuvalrakavy) [`#1338`](https://github.com/rhaiscript/rhai/pull/1338)).
 
 
 Version 1.28.1
