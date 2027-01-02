@@ -603,7 +603,7 @@ fn test_aggregate_size_includes_map_keys() {
 }
 
 #[test]
-#[cfg(not(feature = "no_function"))]
+#[cfg(all(not(feature = "no_function"), not(feature = "no_object")))]
 fn test_aggregate_size_includes_curry() {
     let mut engine = Engine::new();
     engine.set_max_string_size(100);
