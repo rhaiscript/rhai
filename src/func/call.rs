@@ -270,7 +270,9 @@ impl Engine {
                 // Append the new curried arguments to the existing list.
                 fn_ptr.extend(call_args.iter_mut().map(std::mem::take));
 
-                Ok((fn_ptr.into(), false))
+                let result: Dynamic = fn_ptr.into();
+                self.check_data_size(&result, pos)?;
+                Ok((result, false))
             }
 
             // Handle var.is_shared()
@@ -594,7 +596,9 @@ impl Engine {
                     fn_ptr.add_curry(value);
                 }
 
-                return Ok(fn_ptr.into());
+                let result: Dynamic = fn_ptr.into();
+                self.check_data_size(&result, pos)?;
+                return Ok(result);
             }
 
             // Handle is_shared(var)

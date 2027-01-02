@@ -1502,7 +1502,8 @@ impl<'e> Vm<'e> {
                         for arg in args {
                             pointer.add_curry(arg.clone());
                         }
-                        let out = pointer.into();
+                        let out: Dynamic = pointer.into();
+                        self.engine.check_data_size(&out, step_pos)?;
                         return self.finish_chain_method(
                             program, chain, rest, out, false, operands, value, pos, last,
                         );
@@ -4861,7 +4862,9 @@ impl<'e> Vm<'e> {
                         pointer.add_curry(value);
                     }
                     self.stack.truncate(at);
-                    self.stack.push(pointer.into());
+                    let out: Dynamic = pointer.into();
+                    self.engine.check_data_size(&out, pos())?;
+                    self.stack.push(out);
                 }
 
                 code::tag::CALL_FN_PTR
