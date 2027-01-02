@@ -614,3 +614,30 @@ fn test_optimizer_op_assignment_order() {
         }
     }
 }
+
+// A `switch` on a literal is replaced by the case that it selects
+#[test]
+fn test_optimizer_switch_literal() {
+    let mut engine = Engine::new();
+
+    for (script, expected) in [
+        ("switch 1 { 1 => 42, _ => 0 }", 42),
+        ("switch 2 { 1 => 0, _ => 42 }", 42),
+        ("switch 5 { 1..10 => 42, _ => 0 }", 42),
+        ("switch 'x' { 'x' => 42, _ => 0 }", 42),
+        (r#"switch "hello" { "hello" => 42, _ => 0 }"#, 42),
+        ("switch true { true => 42, _ => 0 }", 42),
+        ("switch () { () => 42, _ => 0 }", 42),
+        ("const X = 1; switch X { 1 => 42, _ => 0 }", 42),
+        ("let x = 42; let y = switch 1 { 1 => x, _ => 0 }; y", 42),
+        ("let x = 42; switch 1 { 1 if x < 0 => 0, _ => x }", 42),
+    ] {
+        for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+            engine.set_optimization_level(level);
+            let ast = engine.compile(script).unwrap();
+
+            assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), expected, "{level:?}: {script}");
+            assert_eq!(format!("{ast:?}").contains("Switch"), level == OptimizationLevel::None, "{level:?}: {script}");
+        }
+    }
+}

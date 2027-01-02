@@ -400,16 +400,6 @@ impl StmtBlock {
     }
 }
 
-/// Is this [`Expr`] a constant that is hashable?
-#[inline(always)]
-fn is_hashable_constant(expr: &Expr) -> bool {
-    match expr {
-        _ if !expr.is_constant() => false,
-        Expr::DynamicConstant(v, ..) => v.is_hashable(),
-        _ => false,
-    }
-}
-
 /// Optimize a [statement][Stmt].
 fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: bool) {
     #[inline(always)]
@@ -584,7 +574,11 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
         }
 
         // switch const { ... }
-        Stmt::Switch(x, pos) if is_hashable_constant(&x.0) => {
+        Stmt::Switch(x, pos)
+            if x.0
+                .get_literal_value(None)
+                .map_or(false, |v| v.is_hashable()) =>
+        {
             let (
                 match_expr,
                 SwitchCasesCollection {
