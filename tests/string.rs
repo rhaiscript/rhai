@@ -186,6 +186,15 @@ fn test_string_index() {
 }
 #[cfg(not(feature = "no_index"))]
 #[test]
+fn test_string_slice_empty_assignment() {
+    let engine = Engine::new();
+
+    // A range with end < start is empty, so the text is inserted at the start of the range
+    assert_eq!(engine.eval::<String>(r#"let y = "a"; y[1..-1] = "***"; y"#).unwrap(), "a***");
+    assert_eq!(engine.eval::<String>(r#"let y = "hello"; y[3..=1] = "X"; y"#).unwrap(), "helXlo");
+}
+#[cfg(not(feature = "no_index"))]
+#[test]
 fn test_string_index_negative_set() {
     let engine = Engine::new();
 
@@ -572,4 +581,25 @@ fn test_string_interner_eviction() {
     lengths.sort();
 
     assert_eq!(lengths, [1, 2, 3, 6, 9]);
+}
+
+#[cfg(not(feature = "no_index"))]
+#[test]
+fn test_string_slice_update() {
+    let engine = Engine::new();
+
+    for (script, expected) in [
+        (r#"let s = "hello world"; s[6..11][0] = 'W'; s"#, "hello World"),
+        (r#"let s = "hello world"; s[6..11][0..2] = "WWW"; s"#, "hello WWWrld"),
+        #[cfg(not(feature = "no_object"))]
+        (r#"let s = "hello world"; s[6..11].make_upper(); s"#, "hello WORLD"),
+        #[cfg(not(feature = "no_object"))]
+        (r#"let s = "hello world"; s[6..11].replace("w", "www"); s"#, "hello wwworld"),
+        #[cfg(not(feature = "no_object"))]
+        (r#"let s = "hello world"; s[6..11][0].make_upper(); s"#, "hello World"),
+        #[cfg(not(feature = "no_object"))]
+        (r#"let s = "hello world"; s[6..11].to_upper(); s"#, "hello world"),
+    ] {
+        assert_eq!(engine.eval::<String>(script).unwrap(), expected, "{script}");
+    }
 }

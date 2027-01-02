@@ -134,6 +134,9 @@ fn test_fn_ptr_curry() {
             .unwrap(),
         42
     );
+
+    // Missing arguments are an error, not a panic
+    assert!(matches!(*engine.run("curry()").unwrap_err(), EvalAltResult::ErrorFunctionNotFound(name, ..) if name.starts_with("curry")));
 }
 
 #[cfg(not(feature = "no_function"))]

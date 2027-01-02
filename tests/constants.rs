@@ -115,6 +115,63 @@ fn test_constant_pure_methods() {
 
 #[cfg(not(feature = "no_object"))]
 #[test]
+fn test_native_method_constant_compatibility() {
+    use rhai::FuncRegistration;
+
+    #[derive(Clone)]
+    struct Value(INT);
+
+    let mut engine = Engine::new();
+    // Keep scope constants in the AST so both method and qualified-call paths
+    // exercise constant-access checks instead of optimized copies.
+    #[cfg(not(feature = "no_optimize"))]
+    engine.set_optimization_level(rhai::OptimizationLevel::None);
+    engine.register_get("value", |v: &mut Value| v.0);
+    engine.register_fn("legacy", |v: &mut Value| v.0 += 1);
+    engine.register_raw_fn("raw_legacy", [std::any::TypeId::of::<Value>()], |_, args| {
+        args[0].write_lock::<Value>().unwrap().0 += 1;
+        Ok(())
+    });
+    FuncRegistration::new("explicit_pure").with_purity(true).register_into_engine(&mut engine, |v: &mut Value| v.0);
+    FuncRegistration::new("explicit_impure").with_purity(false).register_into_engine(&mut engine, |v: &mut Value| v.0 += 1);
+    FuncRegistration::new("default_registration").register_into_engine(&mut engine, |v: &mut Value| v.0 += 1);
+
+    // These non-pure registrations carry the internal const_compat flag:
+    // legacy method calls may still mutate a constant. This is compatibility
+    // behavior, not a purity guarantee, and may be removed in the next major version.
+    for method in ["legacy", "raw_legacy", "default_registration"] {
+        // Explicit purity bypasses const_compat: pure methods are allowed on
+        // constants, while explicitly non-pure methods must reject them.
+        let mut scope = Scope::new();
+        scope.push_constant("v", Value(1));
+        engine.run_with_scope(&mut scope, &format!("v.{method}()")).unwrap();
+        assert_eq!(scope.get_value::<Value>("v").unwrap().0, 2, "{method}");
+        assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "v.value").unwrap(), 2);
+    }
+    let mut scope = Scope::new();
+    scope.push_constant("v", Value(1));
+    assert_eq!(engine.eval_with_scope::<INT>(&mut scope, "v.explicit_pure()").unwrap(), 1);
+    assert!(matches!(*engine.run_with_scope(&mut scope, "v.explicit_impure()").unwrap_err(), EvalAltResult::ErrorNonPureMethodCallOnConstant(..)));
+
+    #[cfg(not(feature = "no_module"))]
+    {
+        // Module::set_native_fn also has const_compat; an explicit
+        // non-pure registration must not inherit that exemption.
+        let mut module = rhai::Module::new();
+        module.set_native_fn("legacy_module", |v: &mut Value| {
+            v.0 += 1;
+            Ok(())
+        });
+        FuncRegistration::new("impure_module").with_purity(false).set_into_module(&mut module, |v: &mut Value| v.0 += 1);
+        engine.register_static_module("m", module.into());
+        assert!(matches!(*engine.run_with_scope(&mut scope, "m::impure_module(v)").unwrap_err(), EvalAltResult::ErrorNonPureMethodCallOnConstant(..)));
+        engine.run_with_scope(&mut scope, "m::legacy_module(v)").unwrap();
+        assert_eq!(scope.get_value::<Value>("v").unwrap().0, 2);
+    }
+}
+
+#[cfg(not(feature = "no_object"))]
+#[test]
 fn test_constant_mut() {
     #[derive(Debug, Clone)]
     struct TestStruct(INT); // custom type

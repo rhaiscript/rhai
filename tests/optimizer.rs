@@ -652,6 +652,16 @@ fn test_optimizer_keep_copy_of_variable() {
             #[cfg(not(feature = "no_function"))]
             #[cfg(not(feature = "no_object"))]
             ("fn foo() { this += 1; } let x = 42; ({ x }).foo(); x", 42),
+            // So does a block that returns part of a variable
+            #[cfg(not(feature = "no_index"))]
+            #[cfg(not(feature = "no_object"))]
+            ("let x = [[1, 2]]; ({ x[0] }).pop(); (() ?? x[0]).pop(); len(x[0])", 2),
+            #[cfg(not(feature = "no_index"))]
+            #[cfg(not(feature = "no_object"))]
+            ("let x = #{a: [1, 2]}; ({ x.a }).pop(); (if true { x.a } else { [] }).pop(); len(x.a)", 2),
+            #[cfg(not(feature = "no_index"))]
+            #[cfg(not(feature = "no_object"))]
+            ("let x = #{a: [1, 2]}; push({ x.a }, 3); push(() ?? x.a, 3); len(x.a)", 2),
             // The variable itself is still changed
             #[cfg(not(feature = "no_object"))]
             (r#"let x = "abc"; (x).pop(); len(x)"#, 2),
@@ -667,5 +677,27 @@ fn test_optimizer_keep_copy_of_variable() {
                 assert_eq!(value.as_int().unwrap(), expected, "Grain, {level:?}: {script}");
             }
         }
+    }
+}
+
+// Keeping the copy must not stop dead branches from being removed where nothing can change it
+#[test]
+fn test_optimizer_promote_variable() {
+    let mut engine = Engine::new();
+    engine.set_optimization_level(OptimizationLevel::Simple);
+
+    for script in [
+        "let x = 42; let y = if true { x } else { 0 }; y",
+        "let x = 42; let y = () ?? x; y",
+        "let x = 42; let y = { x } + 1; y",
+        "let x = 42; let y = max(1, if true { x } else { 0 }); y",
+    ] {
+        let ast = format!("{:?}", engine.compile(script).unwrap());
+        let plain = script.replace("if true { x } else { 0 }", "x").replace("() ?? x", "x").replace("{ x }", "x");
+        let expected = format!("{:?}", engine.compile(&plain).unwrap());
+
+        // Remove the positions
+        let strip = |s: String| s.split(" @ ").map(|s| s.trim_start_matches(|c: char| c.is_ascii_digit() || c == ':' || c == '-')).collect::<String>();
+        assert_eq!(strip(ast), strip(expected), "{script}");
     }
 }

@@ -1176,14 +1176,17 @@ mod string_functions {
             return Ok(());
         }
 
+        let _ctx = ctx;
+
         // Check the size before allocating the result, so a huge
-            // replacement cannot be built only to be rejected afterwards.
-            #[cfg(not(feature = "unchecked"))]
-            {
-                let max = ctx.engine().max_string_size();
-                if max > 0 {
-                    let occurrences = string.matches(find_string).count();
-                    let output_len = occurrences
+        // replacement cannot be built only to be rejected afterwards.
+        #[cfg(not(feature = "unchecked"))]
+        {
+            let max = _ctx.engine().max_string_size();
+            if max > 0 {
+                let occurrences = string.matches(find_string).count();
+                let output_len =
+                    occurrences
                         .checked_mul(substitute_string.len())
                         .and_then(|added| {
                             string
@@ -1191,15 +1194,15 @@ mod string_functions {
                                 .checked_sub(occurrences.saturating_mul(find_string.len()))
                                 .and_then(|kept| kept.checked_add(added))
                         });
-                    if output_len.map_or(true, |len| len > max) {
-                        return Err(crate::ERR::ErrorDataTooLarge(
-                            "Length of string".to_string(),
-                            crate::Position::NONE,
-                        )
-                        .into());
-                    }
+                if output_len.map_or(true, |len| len > max) {
+                    return Err(crate::ERR::ErrorDataTooLarge(
+                        "Length of string".to_string(),
+                        crate::Position::NONE,
+                    )
+                    .into());
                 }
             }
+        }
 
         *string = string.replace(find_string, substitute_string).into();
         Ok(())

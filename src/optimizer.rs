@@ -954,13 +954,16 @@ fn optimize_stmt(stmt: &mut Stmt, state: &mut OptimizerState, preserve_result: b
             state.set_dirty();
             *stmt = Stmt::Noop(Position::NONE);
         }
-        // Share constants
+        // Share constants of an external scope
         #[cfg(not(feature = "no_closure"))]
         Stmt::Share(x) => {
             let orig_len = x.len();
 
             if state.propagate_constants {
-                x.retain(|(v, _)| state.find_literal_constant(v.as_str()).is_none());
+                // Keep the constants defined in this script, because the closure captures them.
+                x.retain(|(v, index)| {
+                    index.is_some() || state.find_literal_constant(v.as_str()).is_none()
+                });
 
                 if x.len() != orig_len {
                     state.set_dirty();
@@ -1002,17 +1005,43 @@ fn can_fold_missing_property(engine: &Engine) -> bool {
     if engine.missing_map_property.is_some() {
         return false;
     }
-
     !engine.fail_on_invalid_map_property()
 }
 
-/// Is this [`Expr`] a variable or `this`, which a method call can change in place?
-///
-/// A block or `??` returns a copy of it, so they must not be replaced by the variable itself,
-/// e.g. `({ x }).pop()` leaves `x` alone but `x.pop()` does not.
+/// Is this [`Expr`] a variable or `this`?
 #[inline(always)]
 const fn is_variable_or_this(expr: &Expr) -> bool {
     matches!(expr, Expr::Variable(..) | Expr::ThisPtr(..))
+}
+
+/// Optimize an [expression][Expr] that a function or method call may change in place, i.e. the
+/// start of a chain or the first argument of a function call.
+///
+/// A block or `??` returns a copy of a variable, so here it must not turn into the variable itself,
+/// e.g. `({ x }).pop()` leaves `x` alone but `x.pop()` does not.
+fn optimize_receiver(expr: &mut Expr, state: &mut OptimizerState) {
+    if let Expr::Stmt(x) = expr {
+        if let [Stmt::Expr(e)] = x.statements_mut().as_mut() {
+            if is_variable_or_this(e) {
+                // The variable may be a constant
+                optimize_expr(e, state, false);
+
+                if is_variable_or_this(e) {
+                    return;
+                }
+            }
+        }
+    }
+
+    let is_variable = is_variable_or_this(expr);
+
+    optimize_expr(expr, state, false);
+
+    if !is_variable && is_variable_or_this(expr) {
+        let pos = expr.position();
+        let stmt = Stmt::Expr(expr.take().into());
+        *expr = Expr::Stmt(StmtBlock::new([stmt], pos, Position::NONE).into());
+    }
 }
 
 /// Optimize an [expression][Expr].
@@ -1029,8 +1058,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
     match expr {
         // {}
         Expr::Stmt(x) if x.is_empty() => { state.set_dirty(); *expr = Expr::Unit(x.position()) }
-        // { expr } -> expr
-        Expr::Stmt(x) if x.len() == 1 && matches!(x.statements()[0], Stmt::Expr(ref e) if !is_variable_or_this(e)) && !x.statements()[0].is_block_dependent() => {
+        Expr::Stmt(x) if x.len() == 1 && matches!(x.statements()[0], Stmt::Expr(..)) && !x.statements()[0].is_block_dependent() => {
             state.set_dirty();
             match x.take_statements().remove(0) {
                 Stmt::Expr(mut e) => {
@@ -1045,10 +1073,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             *x.statements_mut() = optimize_stmt_block(x.take_statements(), state, true, true, false);
 
             // { Stmt(Expr) } - promote
-            match x.statements_mut().as_mut() {
-                [ Stmt::Expr(e) ] if !is_variable_or_this(e) => { state.set_dirty(); *expr = e.take(); }
-                _ => ()
-            }
+            if let [ Stmt::Expr(e) ] = x.statements_mut().as_mut() { state.set_dirty(); *expr = e.take(); }
         }
         // ()?.rhs
         #[cfg(not(feature = "no_object"))]
@@ -1099,7 +1124,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
                 }
             }
             // lhs.rhs
-            (lhs, rhs) => { optimize_expr(lhs, state, false); optimize_expr(rhs, state, true); }
+            (lhs, rhs) => { optimize_receiver(lhs, state); optimize_expr(rhs, state, true); }
         }
         // ....lhs.rhs
         #[cfg(not(feature = "no_object"))]
@@ -1196,7 +1221,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             // var[rhs] or this[rhs]
             (Expr::Variable(..) | Expr::ThisPtr(..), rhs) => optimize_expr(rhs, state, true),
             // lhs[rhs]
-            (lhs, rhs) => { optimize_expr(lhs, state, false); optimize_expr(rhs, state, true); }
+            (lhs, rhs) => { optimize_receiver(lhs, state); optimize_expr(rhs, state, true); }
         },
         // ...[lhs][rhs]
         #[cfg(not(feature = "no_index"))]
@@ -1377,7 +1402,7 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             if x.is_empty() {
                 state.set_dirty();
                 *expr = Expr::Unit(start_pos);
-            } else if x.len() == 1 && !is_variable_or_this(&x[0]) {
+            } else if x.len() == 1 {
                 state.set_dirty();
                 *expr = x[0].take();
             }
@@ -1398,8 +1423,8 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
 
         // nnn::id(args ..) -> optimize function call arguments
         #[cfg(not(feature = "no_module"))]
-        Expr::FnCall(x, ..) if x.is_qualified() => x.args.iter_mut().for_each(|arg_expr| {
-            optimize_expr(arg_expr, state, false);
+        Expr::FnCall(x, ..) if x.is_qualified() => x.args.iter_mut().enumerate().for_each(|(i, arg_expr)| {
+            if i == 0 { optimize_receiver(arg_expr, state); } else { optimize_expr(arg_expr, state, false); }
             if move_constant_arg(arg_expr) {
                 state.set_dirty();
             }
@@ -1433,6 +1458,17 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
             fn_ptr.extend(x.args.iter().skip(1).map(|arg_expr| arg_expr.get_literal_value(None).unwrap()));
             state.set_dirty();
             *expr = Expr::DynamicConstant(Box::new(fn_ptr.into()), *pos);
+        }
+
+        // Closure capturing variables - a constant defined in this script must stay a variable,
+        // otherwise the closure gets a copy of its value that can be modified.
+        #[cfg(not(feature = "no_closure"))]
+        Expr::FnCall(x, ..) if x.name == KEYWORD_FN_PTR_CURRY
+                                && matches!(x.args.first(), Some(Expr::DynamicConstant(v, ..)) if v.read_lock::<FnPtr>().map_or(false, |f| f.is_anonymous()))
+        => {
+            x.args.iter_mut().skip(1)
+                .filter(|arg_expr| !matches!(arg_expr, Expr::Variable(v, ..) if v.0.is_some()))
+                .for_each(|arg_expr| optimize_expr(arg_expr, state, false));
         }
 
         // Do not call some special keywords that may have side effects
@@ -1515,6 +1551,12 @@ fn optimize_expr(expr: &mut Expr, state: &mut OptimizerState, _chaining: bool) {
         }
 
         // id(args ..) or xxx.id(args ..) -> optimize function call arguments
+        Expr::FnCall(x, ..) if !x.is_operator_call() => x.args.iter_mut().enumerate().for_each(|(i, arg_expr)| {
+            if i == 0 { optimize_receiver(arg_expr, state); } else { optimize_expr(arg_expr, state, false); }
+            if move_constant_arg(arg_expr) {
+                state.set_dirty();
+            }
+        }),
         Expr::FnCall(x, ..) | Expr::MethodCall(x, ..) => x.args.iter_mut().for_each(|arg_expr| {
             optimize_expr(arg_expr, state, false);
             if move_constant_arg(arg_expr) {

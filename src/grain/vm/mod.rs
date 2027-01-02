@@ -56,7 +56,7 @@ macro_rules! is_shared {
     }};
 }
 
-/// Make a function call into Rhai using [`_call_fn_raw`](crate::eval::_call_fn_raw).
+/// Make a function call into Rhai.
 #[inline(always)]
 fn call_engine(
     engine: &Engine,
@@ -68,7 +68,7 @@ fn call_engine(
     is_ref_mut: bool,
     is_method: bool,
     pos: Position,
-) -> RhaiResult {
+) -> RhaiResultOf<(Dynamic, bool)> {
     let native_only = !crate::types::token::is_valid_identifier(fn_name);
     #[cfg(not(feature = "no_function"))]
     let native_only = native_only && !crate::func::is_anonymous_fn(fn_name);
@@ -435,7 +435,7 @@ pub struct Vm<'e> {
 /// `is_shared(this)` stays true inside the body and a write lands where every
 /// other holder can see it. It still goes back, because taking it left `UNIT`
 /// where the cell was.
-fn bind_this(receiver: &mut Dynamic) -> (Dynamic, bool) {
+pub(crate) fn bind_this(receiver: &mut Dynamic) -> (Dynamic, bool) {
     if receiver.is_read_only() {
         (receiver.clone().into_read_only(), false)
     } else {
@@ -449,7 +449,7 @@ fn bind_this(receiver: &mut Dynamic) -> (Dynamic, bool) {
 /// into the caller's storage, so a body that mutates and then raises has
 /// already written; a binder that only restored on success would discard
 /// exactly that.
-fn unbind_this(receiver: &mut Dynamic, taken: Option<Dynamic>, write_back: bool) {
+pub(crate) fn unbind_this(receiver: &mut Dynamic, taken: Option<Dynamic>, write_back: bool) {
     if let (true, Some(value)) = (write_back, taken) {
         *receiver = value;
     }
@@ -1103,10 +1103,12 @@ impl<'e> Vm<'e> {
     ///
     /// Write-back is only for the levels where a borrow was not possible:
     /// a getter on a host type hands back a value, and Rhai calls the setter
-    /// afterwards if the sub-chain was a method call. `changed` reproduces
-    /// that, and it is deliberately coarse in the same way Rhai's is — Rhai's
-    /// flag is `func.is_method()`, "does the resolved function take its
-    /// receiver by reference", not "did it actually write".
+    /// afterwards if the sub-chain reports an update. For native calls this
+    /// flag means the function takes its receiver by reference, not that it
+    /// actually wrote.
+    ///
+    /// Script methods, on the other hand, DO NOT trigger getter/setter write-back
+    /// for performance reasons, as with the AST walker.
     fn run_chain(
         &mut self,
         program: &Program,
@@ -1478,15 +1480,16 @@ impl<'e> Vm<'e> {
                     KEYWORD_IS_SHARED if argc == 0 => {
                         let out = target.is_shared().into();
                         return self.finish_chain_method(
-                            program, chain, rest, out, operands, value, pos, last,
+                            program, chain, rest, out, false, operands, value, pos, last,
                         );
                     }
                     // .call(fnptr, ...)
                     KEYWORD_FN_PTR_CALL => {
                         let args = &mut operands[first..first + argc];
-                        let out = self.call_chain_fn_ptr(program, target, args, step_pos)?;
+                        let (out, changed) =
+                            self.call_chain_fn_ptr(program, target, args, step_pos)?;
                         return self.finish_chain_method(
-                            program, chain, rest, out, operands, value, pos, last,
+                            program, chain, rest, out, changed, operands, value, pos, last,
                         );
                     }
                     // .curry(...)
@@ -1501,7 +1504,7 @@ impl<'e> Vm<'e> {
                         }
                         let out = pointer.into();
                         return self.finish_chain_method(
-                            program, chain, rest, out, operands, value, pos, last,
+                            program, chain, rest, out, false, operands, value, pos, last,
                         );
                     }
                     _ => (),
@@ -1518,9 +1521,10 @@ impl<'e> Vm<'e> {
                         let args = &mut std::iter::once(fn_ptr.into())
                             .chain(operands[first..first + argc].iter().cloned())
                             .collect::<FnArgsVec<_>>();
-                        let out = self.call_chain_fn_ptr(program, target, args, step_pos)?;
+                        let (out, changed) =
+                            self.call_chain_fn_ptr(program, target, args, step_pos)?;
                         return self.finish_chain_method(
-                            program, chain, rest, out, operands, value, pos, last,
+                            program, chain, rest, out, changed, operands, value, pos, last,
                         );
                     }
                 }
@@ -1543,7 +1547,7 @@ impl<'e> Vm<'e> {
 
                 let mut args: FnArgsVec<Dynamic> =
                     operands[first..first + argc].iter().cloned().collect();
-                let out = if let Some((params, chunk)) = compiled {
+                let (out, changed) = if let Some((params, chunk)) = compiled {
                     // The receiver is moved into the frame and moved back, so a
                     // write through `this` lands in the level above — which for
                     // a chain rooted at a local is the scope entry itself.
@@ -1567,7 +1571,7 @@ impl<'e> Vm<'e> {
                     // Before `?`: a body that mutated and then raised has
                     // already written, as it would through Rhai's pointer.
                     unbind_this(target, returned, write_back);
-                    result?
+                    (result?, false)
                 } else {
                     let mut call_args: FnArgsVec<&mut Dynamic> = core::iter::once(&mut *target)
                         .chain(args.iter_mut())
@@ -1585,7 +1589,9 @@ impl<'e> Vm<'e> {
                     )?
                 };
 
-                self.finish_chain_method(program, chain, rest, out, operands, value, pos, last)
+                self.finish_chain_method(
+                    program, chain, rest, out, changed, operands, value, pos, last,
+                )
             }
         }
     }
@@ -1598,6 +1604,7 @@ impl<'e> Vm<'e> {
         chain: &Chain,
         rest: &[Step],
         mut out: Dynamic,
+        changed: bool,
         operands: &mut [Dynamic],
         value: Option<Dynamic>,
         pos: Position,
@@ -1607,11 +1614,11 @@ impl<'e> Vm<'e> {
             return if value.is_some() {
                 Err(malformed("assignment to a method call".to_string()))
             } else {
-                Ok((out, true))
+                Ok((out, changed))
             };
         }
         self.walk_chain(program, chain, rest, &mut out, operands, value, pos)
-            .map(|(out, _)| (out, true))
+            .map(|(out, updated)| (out, changed || updated))
     }
 
     /// Call a function pointer through a chain method step.
@@ -1626,7 +1633,7 @@ impl<'e> Vm<'e> {
         target: &mut Dynamic,
         args: &mut [Dynamic],
         pos: Position,
-    ) -> RhaiResult {
+    ) -> RhaiResultOf<(Dynamic, bool)> {
         let (pointer, args, mut bound, write_back, has_receiver) =
             if let Some(pointer) = target.clone().try_cast::<FnPtr>() {
                 (pointer, args, None, false, false)
@@ -1679,11 +1686,32 @@ impl<'e> Vm<'e> {
             );
             self.stack.truncate(at);
             bound = returned;
-            result
+            result.map(|out| (out, false))
+        } else if !linked && matches!(pointer.typ, FnPtrType::Normal) {
+            let mut values: FnArgsVec<Dynamic> = pointer
+                .curry()
+                .iter()
+                .cloned()
+                .chain(args.iter_mut().map(Dynamic::take))
+                .collect();
+            let mut call_args: FnArgsVec<&mut Dynamic> =
+                bound.iter_mut().chain(values.iter_mut()).collect();
+            call_engine(
+                self.engine,
+                &mut self.global,
+                &mut self.caches,
+                &mut Scope::new(),
+                pointer.fn_name(),
+                &mut call_args,
+                has_receiver,
+                has_receiver,
+                pos,
+            )
         } else {
             let context = (self.engine, pointer.fn_name(), None, &self.global, pos).into();
             pointer
                 .call_raw(&context, bound.as_mut(), args)
+                .map(|out| (out, false))
                 .map_err(|err| err.fill_position(pos))
         };
 
@@ -1774,16 +1802,16 @@ impl<'e> Vm<'e> {
             self.walk_chain(program, chain, rest, item.as_mut(), operands, value, pos)?
         };
 
-        // Bit-fields, string characters and BLOB bytes cannot be pointed at
-        // directly, so `Target` carries a copy and this is what puts it back.
-        item.propagate_changed_value(pos)?;
+        if changed {
+            item.propagate_changed_value(pos)?;
 
-        if temp && changed {
-            // The element was a temporary — a custom indexer's — so the setter
-            // is the only way back.
-            let mut updated = item.take_or_clone();
-            let mut index = index_for_setter.expect("a read returns before here");
-            self.call_indexer_set(target, &mut index, &mut updated, bracket)?;
+            if temp {
+                // The element was a temporary — a custom indexer's — so the setter
+                // is the only way back.
+                let mut updated = item.take_or_clone();
+                let mut index = index_for_setter.expect("a read returns before here");
+                self.call_indexer_set(target, &mut index, &mut updated, bracket)?;
+            }
         }
 
         Ok(Indexed::Done(out, changed))
@@ -2014,7 +2042,9 @@ impl<'e> Vm<'e> {
             } else {
                 let (out, changed) =
                     self.walk_chain(program, chain, rest, target, operands, value, pos)?;
-                item.propagate_changed_value(pos)?;
+                if changed {
+                    item.propagate_changed_value(pos)?;
+                }
                 return Ok((out, changed));
             }
         }
@@ -2035,6 +2065,7 @@ impl<'e> Vm<'e> {
                 true,
                 step_pos,
             )
+            .map(|(out, _)| out)
         };
 
         if last {
@@ -2844,6 +2875,7 @@ impl<'e> Vm<'e> {
             false,
             pos,
         )
+        .map(|(out, _)| out)
     }
 
     /// This is the main entry-point for function calls.
@@ -3062,6 +3094,7 @@ impl<'e> Vm<'e> {
                         false,
                         pos,
                     )
+                    .map(|(out, _)| out)
                 }
             }
         };
@@ -3195,6 +3228,7 @@ impl<'e> Vm<'e> {
                         false,
                         pos,
                     )
+                    .map(|(out, _)| out)
                 }
             }
         };
@@ -3359,8 +3393,9 @@ impl<'e> Vm<'e> {
         // Rewind scope.
         if rewind_scope {
             scope.rewind(scope_start_len);
-        } else if scope_end_len != scope_start_len {
-            // Remove arguments only, leaving new variables in the scope
+        } else if scope.len() >= scope_end_len {
+            // Remove arguments only, leaving new variables in the scope.
+            // An error or `exit` may have removed them already (see `unwind_after_error`).
             scope.remove_range(scope_start_len, scope_end_len - scope_start_len);
         }
 

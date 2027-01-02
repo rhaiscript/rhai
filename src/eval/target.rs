@@ -381,17 +381,14 @@ impl<'a> Target<'a> {
             } => {
                 let s = &mut *source.write_lock::<crate::ImmutableString>().unwrap();
 
-                let n = s.chars().count();
-                let vs = s.chars().take(*start);
-                let ve = if *exclusive {
-                    let end = if *end > n { n } else { *end };
-                    s.chars().skip(end)
-                } else if n == 0 {
-                    s.chars().skip(usize::MAX)
+                let end = if *exclusive {
+                    *end
                 } else {
-                    let end = if *end >= n { n - 1 } else { *end };
-                    s.chars().skip(end + 1)
+                    end.saturating_add(1)
                 };
+                let vs = s.chars().take(*start);
+                // A reversed range is empty, so the suffix starts at the insertion point.
+                let ve = s.chars().skip(end.max(*start));
                 *s = vs.chain(value.to_string().chars()).chain(ve).collect();
             }
         }

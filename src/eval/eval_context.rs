@@ -249,15 +249,20 @@ impl<'a, 's, 'ps, 'g, 'c, 't> EvalContext<'a, 's, 'ps, 'g, 'c, 't> {
                 // scope, so `rewind_scope` is ignored.
                 let _ = rewind_scope;
                 let global = self.global.clone();
-                let this_ptr = self.this_ptr.as_deref_mut().map(|v| v.clone());
+                // A constant stays a constant, and is not written back
+                let (bound, write_back) = self
+                    .this_ptr
+                    .as_deref_mut()
+                    .map(crate::grain::vm::bind_this)
+                    .map_or((None, false), |(v, w)| (Some(v), w));
                 let mut vm = crate::grain::Vm::with_global_state(self.engine, global);
 
-                let (result, new_this) = vm
-                    .run_custom_syntax_expression_chunk(program, chunk, base, self.scope, this_ptr);
+                let (result, new_this) =
+                    vm.run_custom_syntax_expression_chunk(program, chunk, base, self.scope, bound);
 
                 // Write back the `this` pointer value.
-                if let (Some(this_ptr), Some(new_this)) = (self.this_ptr.as_deref_mut(), new_this) {
-                    *this_ptr = new_this;
+                if let Some(this_ptr) = self.this_ptr.as_deref_mut() {
+                    crate::grain::vm::unbind_this(this_ptr, new_this, write_back);
                 }
 
                 *self.global = vm.into_global_state();
@@ -299,7 +304,7 @@ impl<'a, 's, 'ps, 'g, 'c, 't> EvalContext<'a, 's, 'ps, 'g, 'c, 't> {
             false,
             Position::NONE,
         )
-        .and_then(|result| {
+        .and_then(|(result, _)| {
             result.try_cast_result().map_err(|r| {
                 let result_type = engine.map_type_name(r.type_name());
                 let cast_type = match type_name::<T>() {
@@ -346,7 +351,7 @@ impl<'a, 's, 'ps, 'g, 'c, 't> EvalContext<'a, 's, 'ps, 'g, 'c, 't> {
             false,
             Position::NONE,
         )
-        .and_then(|result| {
+        .and_then(|(result, _)| {
             result.try_cast_result().map_err(|r| {
                 let result_type = engine.map_type_name(r.type_name());
                 let cast_type = match type_name::<T>() {
@@ -402,6 +407,7 @@ impl<'a, 's, 'ps, 'g, 'c, 't> EvalContext<'a, 's, 'ps, 'g, 'c, 't> {
             is_method_call,
             Position::NONE,
         )
+        .map(|(result, _)| result)
     }
     /// Call a registered native Rust function inside the [evaluation context][`EvalContext`].
     ///
@@ -442,6 +448,7 @@ impl<'a, 's, 'ps, 'g, 'c, 't> EvalContext<'a, 's, 'ps, 'g, 'c, 't> {
             false,
             Position::NONE,
         )
+        .map(|(result, _)| result)
     }
 
     /// Create a new isolated runtime frame guard, restoring field values upon `Drop`.
@@ -509,6 +516,7 @@ impl<'a, 's, 'ps, 'g, 'c, 't> EvalContext<'a, 's, 'ps, 'g, 'c, 't> {
 }
 
 /// Call a function (native Rust or scripted) inside the [evaluation context][`EvalContext`].
+/// Returns whether dispatch considers the receiver updated.
 pub(crate) fn _call_fn_raw(
     engine: &Engine,
     global: &mut GlobalRuntimeState,
@@ -520,7 +528,7 @@ pub(crate) fn _call_fn_raw(
     is_ref_mut: bool,
     is_method_call: bool,
     pos: Position,
-) -> RhaiResult {
+) -> RhaiResultOf<(Dynamic, bool)> {
     defer! { let orig_level = global.level; global.level += 1 }
 
     let fn_name = fn_name.as_ref();
@@ -530,16 +538,14 @@ pub(crate) fn _call_fn_raw(
 
     if native_only {
         if let Some(result) = engine.exec_syntactic_fn_call(global, caches, fn_name, args, pos)? {
-            return Ok(result);
+            return Ok((result, false));
         }
 
         let hash = calc_fn_hash(None, fn_name, args_len);
 
-        return engine
-            .exec_native_fn_call(
-                global, caches, fn_name, op_token, hash, args, is_ref_mut, false, pos,
-            )
-            .map(|(r, ..)| r);
+        return engine.exec_native_fn_call(
+            global, caches, fn_name, op_token, hash, args, is_ref_mut, false, pos,
+        );
     }
 
     // Native or script
@@ -555,20 +561,18 @@ pub(crate) fn _call_fn_raw(
         _ => FnCallHashes::from_hash(calc_fn_hash(None, fn_name, args_len)),
     };
 
-    engine
-        .exec_fn_call(
-            global,
-            caches,
-            Some(scope),
-            fn_name,
-            op_token,
-            hashes,
-            args,
-            is_ref_mut,
-            is_method_call,
-            pos,
-        )
-        .map(|(r, ..)| r)
+    engine.exec_fn_call(
+        global,
+        caches,
+        Some(scope),
+        fn_name,
+        op_token,
+        hashes,
+        args,
+        is_ref_mut,
+        is_method_call,
+        pos,
+    )
 }
 
 /// A new frame guard for [`EvalContext`], restoring field values upon `Drop`.

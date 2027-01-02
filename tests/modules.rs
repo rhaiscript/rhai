@@ -788,6 +788,9 @@ fn test_module_repeated_import_alias() {
             (r#"let x = 0; for i in 0..2 { x = x * 100 + m::num() * 10; import "two" as m; x += m::num(); } x"#, 1212),
             // The outer `m` is back after the block
             (r#"let x = { import "two" as m; m::num() }; x * 10 + m::num()"#, 21),
+            // A `switch` case without braces
+            (r#"let x = 1; switch x { 1 => import "two" as m, _ => () } m::num()"#, 1),
+            (r#"let x = 1; import "two" as n; switch x { 1 => import "three" as p, _ => () } m::num() * 10 + n::num()"#, 12),
             #[cfg(not(feature = "no_function"))]
             (r#"let f = || { import "two" as m; import "three" as m; m::num() }; call(f) * 10 + m::num()"#, 31),
             #[cfg(not(feature = "no_function"))]

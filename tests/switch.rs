@@ -1,6 +1,6 @@
 #[cfg(feature = "internals")]
 use rhai::{ASTNode, Expr};
-use rhai::{Engine, ParseErrorType, Scope, INT};
+use rhai::{Engine, EvalAltResult, ParseErrorType, Scope, INT};
 
 #[test]
 fn test_switch() {
@@ -398,4 +398,44 @@ fn test_switch_walk_default_only() {
     });
 
     assert!(vars.contains(&"y".to_string()), "walk should visit `y` inside the default-only branch body");
+}
+
+#[test]
+fn test_switch_case_declarations() {
+    let mut engine = Engine::new();
+
+    #[cfg(not(feature = "no_optimize"))]
+    let levels = [rhai::OptimizationLevel::None, rhai::OptimizationLevel::Simple, rhai::OptimizationLevel::Full];
+    #[cfg(feature = "no_optimize")]
+    let levels = [()];
+
+    for level in levels {
+        #[cfg(not(feature = "no_optimize"))]
+        engine.set_optimization_level(level);
+        #[cfg(feature = "no_optimize")]
+        let _ = level;
+
+        // A variable declared by a case without braces is local to that case
+        for (script, expected) in [
+            // Variables after the `switch`
+            ("let a = 10; let b = 20; let x = 1; switch x { 1 => let y = 5, _ => 0 } b", 20),
+            ("let a = 10; let b = 20; let x = 2; switch x { 1 => let y = 5, _ => 0 } b", 20),
+            ("let a = 10; let b = 20; switch 1 { 1 => const Y = 5, _ => 0 } let c = 30; a + b + c", 60),
+            // Variables in later cases
+            ("let a = 10; let x = 3; switch x { 1 => let y = 1, 2 => let y = 2, _ => a }", 10),
+            // Same name as a variable outside
+            ("let a = 10; let x = 1; switch x { 1 => let a = 5, _ => 0 } a", 10),
+            ("let a = 10; switch 1 { 1 => const a = 5, _ => 0 } a += 1; a", 11),
+        ] {
+            assert_eq!(engine.eval::<INT>(script).unwrap(), expected, "{script}");
+        }
+
+        #[cfg(not(feature = "no_function"))]
+        assert_eq!(engine.eval::<INT>("fn f(n) { switch n { 0 => let z = 1, _ => n } } f(3)").unwrap(), 3);
+
+        assert!(matches!(
+            *engine.run("let x = 1; switch x { 1 => let y = 5 } y").unwrap_err(),
+            EvalAltResult::ErrorVariableNotFound(name, ..) if name == "y"
+        ));
+    }
 }
