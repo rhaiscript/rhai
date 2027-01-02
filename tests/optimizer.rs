@@ -652,6 +652,11 @@ fn test_optimizer_keep_copy_of_variable() {
             #[cfg(not(feature = "no_function"))]
             #[cfg(not(feature = "no_object"))]
             ("fn foo() { this += 1; } let x = 42; ({ x }).foo(); x", 42),
+            // A `switch` on a constant is replaced by the case, which also returns a copy
+            #[cfg(not(feature = "no_index"))]
+            ("let x = [1, 2]; push(switch 1 { 1 => x, _ => [] }, 3); len(x)", 2),
+            #[cfg(not(feature = "no_object"))]
+            (r#"let x = "abc"; (switch 1 { 1 => x, _ => "" }).pop(); len(x)"#, 3),
             // So does a block that returns part of a variable
             #[cfg(not(feature = "no_index"))]
             #[cfg(not(feature = "no_object"))]
@@ -691,13 +696,45 @@ fn test_optimizer_promote_variable() {
         "let x = 42; let y = () ?? x; y",
         "let x = 42; let y = { x } + 1; y",
         "let x = 42; let y = max(1, if true { x } else { 0 }); y",
+        "let x = 42; let y = switch 1 { 1 => x, _ => 0 }; y",
     ] {
         let ast = format!("{:?}", engine.compile(script).unwrap());
-        let plain = script.replace("if true { x } else { 0 }", "x").replace("() ?? x", "x").replace("{ x }", "x");
+        let plain = script
+            .replace("switch 1 { 1 => x, _ => 0 }", "x")
+            .replace("if true { x } else { 0 }", "x")
+            .replace("() ?? x", "x")
+            .replace("{ x }", "x");
         let expected = format!("{:?}", engine.compile(&plain).unwrap());
 
         // Remove the positions
         let strip = |s: String| s.split(" @ ").map(|s| s.trim_start_matches(|c: char| c.is_ascii_digit() || c == ':' || c == '-')).collect::<String>();
         assert_eq!(strip(ast), strip(expected), "{script}");
+    }
+}
+
+// A `switch` on a literal is replaced by the case that it selects
+#[test]
+fn test_optimizer_switch_literal() {
+    let mut engine = Engine::new();
+
+    for (script, expected) in [
+        ("switch 1 { 1 => 42, _ => 0 }", 42),
+        ("switch 2 { 1 => 0, _ => 42 }", 42),
+        ("switch 5 { 1..10 => 42, _ => 0 }", 42),
+        ("switch 'x' { 'x' => 42, _ => 0 }", 42),
+        (r#"switch "hello" { "hello" => 42, _ => 0 }"#, 42),
+        ("switch true { true => 42, _ => 0 }", 42),
+        ("switch () { () => 42, _ => 0 }", 42),
+        ("const X = 1; switch X { 1 => 42, _ => 0 }", 42),
+        ("let x = 42; let y = switch 1 { 1 => x, _ => 0 }; y", 42),
+        ("let x = 42; switch 1 { 1 if x < 0 => 0, _ => x }", 42),
+    ] {
+        for level in [OptimizationLevel::None, OptimizationLevel::Simple, OptimizationLevel::Full] {
+            engine.set_optimization_level(level);
+            let ast = engine.compile(script).unwrap();
+
+            assert_eq!(engine.eval_ast::<INT>(&ast).unwrap(), expected, "{level:?}: {script}");
+            assert_eq!(format!("{ast:?}").contains("Switch"), level == OptimizationLevel::None, "{level:?}: {script}");
+        }
     }
 }
