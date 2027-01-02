@@ -105,3 +105,51 @@ fn test_bit_fields_nested() {
         assert_eq!(engine.eval::<INT>(script).unwrap(), expected, "{script}");
     }
 }
+
+#[test]
+fn test_bit_fields_open_ended_inclusive_range() {
+    let engine = Engine::new();
+
+    #[cfg(not(feature = "only_i32"))]
+    let past_end = 64;
+    #[cfg(feature = "only_i32")]
+    let past_end = 32;
+
+    for (script, expected) in [
+        ("let x = 0x1234; get_bits(x, 4..=)", 0x123),
+        ("let x = 0x1234; get_bits(x, 0..=)", 0x1234),
+        ("let x = -1; get_bits(x, 0..=)", -1),
+        ("let x = -12345; get_bits(x, 0..=)", -12345),
+        ("let x = 0x1234; set_bits(x, 4..=, 0); x", 0x4),
+        ("let x = 0x1234; set_bits(x, 4..=, 0x56); x", 0x564),
+        ("let x = -1; set_bits(x, 4..=, 0); x", 0xf),
+        ("let x = 0x1234; set_bits(x, 0..=, 0x5678); x", 0x5678),
+        ("let x = 0x1234; set_bits(x, 0..=, -42); x", -42),
+        ("let x = -1; set_bits(x, 0..=, 0); x", 0),
+    ] {
+        assert_eq!(engine.eval::<INT>(script).unwrap(), expected, "{script}");
+    }
+
+    for script in [
+        "let x = 0x1234; get_bits(x, 4..=) == get_bits(x, 4..)",
+        "let x = -1; get_bits(x, 4..=) == get_bits(x, 4..)",
+        "let x = -0x1234; get_bits(x, 4..=) == get_bits(x, 4..)",
+        "let a = 0x1234; let b = a; set_bits(a, 4..=, 0); set_bits(b, 4.., 0); a == b",
+        "let a = 0x1234; let b = a; set_bits(a, 4..=, 0x56); set_bits(b, 4.., 0x56); a == b",
+        "let a = -1; let b = a; set_bits(a, 4..=, 0); set_bits(b, 4.., 0); a == b",
+        "let a = 0x1234; let b = a; set_bits(a, 4..=, -1); set_bits(b, 4.., -1); a == b",
+    ] {
+        assert!(engine.eval::<bool>(script).unwrap(), "{script}");
+    }
+
+    for script in [
+        format!("let x = 10; get_bits(x, {past_end}..=)"),
+        format!("let x = 10; get_bits(x, {past_end}..)"),
+        format!("let x = 10; set_bits(x, {past_end}..=, 0); x"),
+        format!("let x = 10; set_bits(x, {past_end}.., 0); x"),
+        "let x = 10; get_bits(x, 0..=99)".to_string(),
+        "let x = 10; set_bits(x, 0..=99, 0); x".to_string(),
+    ] {
+        assert!(engine.eval::<INT>(&script).is_err(), "{script}");
+    }
+}
