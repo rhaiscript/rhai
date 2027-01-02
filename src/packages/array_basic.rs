@@ -1279,7 +1279,8 @@ pub mod array_functions {
     ///
     /// print(x);       // prints "[1, 2, 3, 4, 3, 2, 1]"
     /// ```
-    pub fn dedup(ctx: NativeCallContext, array: &mut Array) {
+    #[rhai_fn(return_raw)]
+    pub fn dedup(ctx: NativeCallContext, array: &mut Array) -> RhaiResultOf<()> {
         let comparer = FnPtr {
             name: ctx.engine().get_interned_string(OP_EQUALS),
             curry: <_>::default(),
@@ -1287,7 +1288,7 @@ pub mod array_functions {
             env: None,
             typ: FnPtrType::Normal,
         };
-        dedup_by_comparer(ctx, array, comparer);
+        dedup_by_comparer(ctx, array, comparer)
     }
     /// Remove duplicated _consecutive_ elements from the array that return `true` when applied the
     /// `comparer` function.
@@ -1312,19 +1313,59 @@ pub mod array_functions {
     ///
     /// print(x);       // prints "[1, 2, 3, 4]"
     /// ```
-    #[rhai_fn(name = "dedup")]
-    pub fn dedup_by_comparer(ctx: NativeCallContext, array: &mut Array, comparer: FnPtr) {
-        if array.is_empty() {
-            return;
+    #[rhai_fn(name = "dedup", return_raw)]
+    pub fn dedup_by_comparer(
+        ctx: NativeCallContext,
+        array: &mut Array,
+        comparer: FnPtr,
+    ) -> RhaiResultOf<()> {
+        if array.len() <= 1 {
+            return Ok(());
         }
 
-        array.dedup_by(|x, y| {
-            comparer
-                .call_raw(&ctx, None, [y.clone(), x.clone()])
-                .unwrap_or(Dynamic::FALSE)
-                .as_bool()
-                .unwrap_or(false)
-        });
+        let name: &str = &comparer.name;
+        let mut last = 0;
+        let mut remove = Vec::new();
+
+        for i in 1..array.len() {
+            let is_dup =
+                match comparer.call_raw(&ctx, None, [array[last].clone(), array[i].clone()]) {
+                    Ok(v) => v.as_bool().unwrap_or(false),
+                    Err(err) => match *err {
+                        ERR::ErrorFunctionNotFound(ref fn_sig, ..)
+                            if fn_sig.strip_prefix(name).map_or(false, |s| {
+                                s.is_empty() || s.starts_with(" (") || s.starts_with('(')
+                            }) =>
+                        {
+                            false
+                        }
+                        _ => return Err(err),
+                    },
+                };
+
+            if is_dup {
+                remove.push(i);
+            } else {
+                last = i;
+            }
+        }
+
+        if !remove.is_empty() {
+            let mut drop_iter = remove.into_iter().peekable();
+            let mut idx = 0;
+            array.retain(|_| {
+                let keep = if drop_iter.peek() == Some(&idx) {
+                    drop_iter.next();
+                    false
+                } else {
+                    true
+                };
+                idx += 1;
+                keep
+            });
+        }
+
+        Ok(())
     }
     /// Reduce an array by iterating through all elements while applying the `reducer` function.
     ///
