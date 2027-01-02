@@ -8,7 +8,9 @@ Bug fixes
 ---------
 
 * Assigning to a string range that ends before it starts (e.g. `s[1..-1] = "***"` when `s` has only one character) no longer duplicates characters (thanks [`@Ibrahem-al`](https://github.com/Ibrahem-al) [`#1336`](https://github.com/rhaiscript/rhai/pull/1336)).
+* Calling a function with `rewind_scope(false)` in Rhai Grain no longer panics when the function has parameters and fails or calls `exit` (thanks [`@alex00010`](https://github.com/alex00010) [`#1335`](https://github.com/rhaiscript/rhai/pull/1335)).
 * In Rhai Grain, a callback or a custom syntax input can no longer modify a constant through `this` (e.g. `X.map(|| { this += 1; this })`). It now raises an error, like the AST walker (thanks [`@alex00010`](https://github.com/alex00010) [`#1333`](https://github.com/rhaiscript/rhai/pull/1333)).
+* Deserializing a BLOB with `serde` into a Rust sequence (e.g. `Vec<u8>` or `[u8; 4]`) or a borrowed `&[u8]` now works, instead of getting an `Output type incorrect: blob (expecting Blob)` error (thanks [`@lagom777`](https://github.com/lagom777) [`#1337`](https://github.com/rhaiscript/rhai/pull/1337)).
 
 
 Version 1.28.1

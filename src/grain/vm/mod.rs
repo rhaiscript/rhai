@@ -3393,8 +3393,9 @@ impl<'e> Vm<'e> {
         // Rewind scope.
         if rewind_scope {
             scope.rewind(scope_start_len);
-        } else if scope_end_len != scope_start_len {
-            // Remove arguments only, leaving new variables in the scope
+        } else if scope.len() >= scope_end_len {
+            // Remove arguments only, leaving new variables in the scope.
+            // An error or `exit` may have removed them already (see `unwind_after_error`).
             scope.remove_range(scope_start_len, scope_end_len - scope_start_len);
         }
 
