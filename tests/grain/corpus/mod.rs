@@ -234,6 +234,10 @@ fn applies_to_this_build(name: &str) -> bool {
             | "bitfield_assign"
             | "bitfield_nested_assign"
             | "blob_byte_bit_assign"
+            | "break_value_in_array"
+            | "break_value_in_index"
+            | "break_value_in_index_assignment"
+            | "break_value_in_method_call"
             | "call_style_argument_replaces_the_receiver"
             | "call_style_argument_writes_the_receiver"
             | "call_style_constant_receiver"
@@ -327,6 +331,7 @@ fn applies_to_this_build(name: &str) -> bool {
         || matches!(
             name,
             "array_methods"
+                | "break_value_in_method_call"
                 | "call_style_mutating_host_type"
                 | "call_style_shared_receiver"
                 | "char_ops"
@@ -459,6 +464,25 @@ pub const CASES: &[Case] = &[
     case("loop_break_value_after_nested_loop", "let i = 0; loop { i += 1; if i > 2 { while i < 10 { i += 1; } break i; } }"),
     case("loop_break_value_in_nested_loop_condition", "loop { let x = (); while x ?? break 5 { } }"),
     case("loop_break_after_nested_loop_break_value", "let i = 0; loop { i += 1; if i > 2 { loop { break i; } break; } }"),
+    // A jump out of the middle of an expression must drop the operands that were
+    // already evaluated, or they take the place of values under the loop.
+    case("break_in_switch_subject", "let i = 0; loop { i += 1; switch { if i > 2 { break; } i } { 1 => (), _ => () } } i"),
+    case("break_value_in_switch_subject", "1 + loop { switch { break 3; } { 1 => (), _ => () } }"),
+    case("continue_in_switch_subject", "let s = 0; for i in 0..4 { switch { if i == 1 { continue; } i } { 0 => s += 1, _ => s += 10 } } s"),
+    case("break_value_in_operator", "10 - loop { 1 + { break 3; } }"),
+    case("break_in_operator", "let i = 0; 10 - { while i < 5 { i += 1; 1 + { if i == 2 { break; } 2 }; } i }"),
+    case("continue_in_operator", "let i = 0; 10 - { while i < 5 { i += 1; 1 + { continue; }; } i }"),
+    case("fn_break_value_in_call", "fn f(x, y) { x + y } 10 - loop { f(1, { break 3; }) }"),
+    case("fn_break_value_in_fn_ptr_call", "fn f(x, y) { x + y } 10 - loop { call(Fn(\"f\"), 1, { break 3; }) }"),
+    case("fn_break_value_in_curry", "fn f(x, y) { x + y } 10 - loop { curry(Fn(\"f\"), 1, { break 3; }) }"),
+    case("this_break_value_in_call", "fn g(x, y) { this + x + y } fn f() { 10 - loop { g(this, 1, { break 3; }) } } let x = 1; x.f()"),
+    case("break_value_in_array", "[5, loop { [1, 2, { break 3; }] }, 6]"),
+    case("map_break_value_in_literal", "10 - loop { #{a: 1, b: { break 3; }} }"),
+    case("break_value_in_interpolation", "10 - loop { `x${1}${{ break 3; }}` }"),
+    case("break_value_in_index", "let a = [[1, 2]]; [5, loop { a[0][{ break 3; }] }, 6]"),
+    case("break_value_in_index_assignment", "let a = [[1, 2]]; [5, loop { a[0][{ break 3; }] = 7; }, 6]"),
+    case("break_value_in_method_call", "let a = [1]; [5, loop { a.insert(0, { break 3; }) }, 6]"),
+    case("break_value_in_switch_arm_operator", "10 - loop { switch 1 { 1 => 1 + { break 3; }, _ => () } }"),
     // A top-level loop is the script's implicit return value, so an omitted
     // discarded-loop value has to be materialized as unit before `Return`.
     case("loop_implicit_unit", "loop { break; }"),
