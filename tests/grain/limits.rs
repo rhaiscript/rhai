@@ -141,12 +141,13 @@ fn map_template_limits_include_constants() {
         let ast = engine.compile(source).unwrap();
         let program = Compiler::new().compile(&ast);
         assert_eq!(program.residual_count(), 0);
-        for limit in [6, 5] {
+        // Aggregate string size includes the property names: 2 + 3 + 3.
+        for limit in [8, 7] {
             engine.set_max_string_size(limit);
             let walker = engine.eval_ast::<Dynamic>(&ast);
             let vm = Vm::new(&engine).eval_with_scope(&mut Scope::new(), &program);
             assert_eq!(format!("{vm:?}"), format!("{walker:?}"), "{source}, limit {limit}");
-            if limit == 5 {
+            if limit == 7 {
                 assert!(matches!(*vm.unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
             } else {
                 assert!(vm.is_ok());
