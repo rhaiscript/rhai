@@ -41,6 +41,10 @@ pub struct TokenizerControlBlock {
     ///
     /// Set to `Some` in order to collect a compressed script.
     pub compressed: Option<String>,
+    /// Current line number in the compressed script (if lines are to be kept).
+    ///
+    /// Set to `Some(1)` in order to keep every token on its own line in the compressed script.
+    pub compressed_line: Option<usize>,
 }
 
 impl TokenizerControlBlock {
@@ -57,6 +61,7 @@ impl TokenizerControlBlock {
             #[cfg(feature = "metadata")]
             global_comments: String::new(),
             compressed: None,
+            compressed_line: None,
         }
     }
 
@@ -1126,6 +1131,8 @@ fn get_next_token_inner(
             // ` - string literal
             ('`', ..) => {
                 // Start from the next line if at the end of line
+                let skipped_new_line = matches!(stream.peek_next(), Some('\r' | '\n'));
+
                 match stream.peek_next() {
                     // `\r - start from next line
                     Some('\r') => {
@@ -1146,9 +1153,13 @@ fn get_next_token_inner(
 
                 let literal = parse_string_literal(stream, state, pos, c, true, false, true);
 
-                // Put the skipped new-line back if the text itself starts with another one
+                // Put the skipped new-line back if the text itself starts with another one, or if
+                // every token must stay on its line
+                let keep_lines = state.tokenizer_control.borrow().compressed_line.is_some();
+
                 if let Some(ref mut last) = state.last_token {
-                    if last[1..].starts_with(&['\r', '\n'][..]) {
+                    if (skipped_new_line && keep_lines) || last[1..].starts_with(&['\r', '\n'][..])
+                    {
                         last.insert(1, '\n');
                     }
                 }
@@ -1812,6 +1823,11 @@ impl Iterator for TokenIterator<'_> {
                     if let Some(ref mut compressed) = control.compressed {
                         compressed.push(ch);
                     }
+                    if ch == '\n' {
+                        if let Some(ref mut line) = control.compressed_line {
+                            *line += 1;
+                        }
+                    }
                 }
                 return Some((token, pos));
             }
@@ -1910,6 +1926,7 @@ impl Iterator for TokenIterator<'_> {
 
             if token != Token::EOF {
                 if let Some(ref mut compressed) = control.compressed {
+                    let old_len = compressed.len();
                     let last_token = self.state.last_token.as_ref().unwrap();
                     let mut buf = crate::new_smart_string();
 
@@ -1924,6 +1941,14 @@ impl Iterator for TokenIterator<'_> {
                         *compressed += &last_token[1..];
                     } else {
                         buf = last_token.clone();
+                    }
+
+                    // Bring the token to the line it has in the input script.
+                    // The text after an interpolated block (empty `buf`) must stay as it is.
+                    if let (false, Some(line), Some(target)) =
+                        (buf.is_empty(), control.compressed_line, pos.line())
+                    {
+                        compressed.extend(repeat('\n').take(target.saturating_sub(line)));
                     }
 
                     if !buf.is_empty() && !compressed.is_empty() {
@@ -1964,6 +1989,10 @@ impl Iterator for TokenIterator<'_> {
                     // A doc-comment starting with `///` ends at the new-line
                     if matches!(token, Token::Comment(ref comment) if comment.starts_with("//")) {
                         compressed.push('\n');
+                    }
+
+                    if let Some(ref mut line) = control.compressed_line {
+                        *line += compressed[old_len..].matches('\n').count();
                     }
                 }
             }

@@ -12,6 +12,11 @@ Bug fixes
 * In Rhai Grain, a callback or a custom syntax input can no longer modify a constant through `this` (e.g. `X.map(|| { this += 1; this })`). It now raises an error, like the AST walker (thanks [`@alex00010`](https://github.com/alex00010) [`#1333`](https://github.com/rhaiscript/rhai/pull/1333)).
 * Deserializing a BLOB with `serde` into a Rust sequence (e.g. `Vec<u8>` or `[u8; 4]`) or a borrowed `&[u8]` now works, instead of getting an `Output type incorrect: blob (expecting Blob)` error (thanks [`@lagom777`](https://github.com/lagom777) [`#1337`](https://github.com/rhaiscript/rhai/pull/1337)).
 
+Enhancements
+------------
+
+* `Engine::compact_script_keep_lines` is added which compacts a script like `Engine::compact_script`, but keeps every token on its line, so an error in the compacted script has the right line number (thanks [`@yuvalrakavy`](https://github.com/yuvalrakavy) [`#1338`](https://github.com/rhaiscript/rhai/pull/1338)).
+
 
 Version 1.28.1
 ==============
