@@ -543,12 +543,18 @@ fn test_replace_max_string_size() {
 
     // Within the limit still works.
     assert_eq!(engine.eval::<String>(r#"let x = "hello"; x.replace("l", "L"); x"#).unwrap(), "heLLo");
+    assert_eq!(engine.eval::<String>(r#"let x = "aaaaa"; x.replace('a', "bb"); x"#).unwrap(), "bbbbbbbbbb");
 
     // The result would exceed the limit: error before allocating it,
     // and the original string is left unchanged.
     for script in [r#"let x = "aaaaaaaaaa"; x.replace("a", "bbbbbbbbbb"); x"#, r#"let x = "aaaaaaaaaa"; x.replace("", "bbbbbbbbbb"); x"#] {
         assert!(matches!(*engine.run(script).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)), "{script}");
     }
+
+    let mut scope = rhai::Scope::new();
+    scope.push("x", "aaaaa");
+    assert!(matches!(*engine.run_with_scope(&mut scope, r#"x.replace('a', "bbb")"#).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
+    assert_eq!(scope.get_value::<String>("x").unwrap(), "aaaaa");
 }
 
 #[test]
@@ -559,4 +565,74 @@ fn test_blob_char_assignment_size() {
 
     assert_eq!(engine.eval::<rhai::Blob>("let b = blob(1); b += 'é'; b").unwrap(), [0, 0xc3, 0xa9]);
     assert!(matches!(*engine.run("let b = blob(2); b += 'é';").unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)));
+}
+
+#[test]
+#[cfg(not(feature = "no_index"))]
+#[cfg(not(feature = "no_object"))]
+#[cfg(not(feature = "no_function"))]
+fn test_callbacks_data_size() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+
+    let mut engine = Engine::new();
+    engine.register_fn("grow", move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+        vec![rhai::Dynamic::UNIT; 10]
+    });
+    engine.set_max_array_size(50);
+
+    const ARRAY: &str = "let x = []; x.pad(20, 0);";
+    const MAP: &str = "let x = #{}; for i in 0..20 { x[`k${i}`] = 0; }";
+
+    let mut scripts = vec![
+        format!("{ARRAY} fn f(v) {{ grow() }} x.map(f)"),
+        format!("{ARRAY} fn f(a, b) {{ grow() }} x.zip(x, f)"),
+        format!("{MAP} fn f(k, v) {{ grow() }} x.map(f)"),
+        format!("{ARRAY} x.all(|| {{ this = grow(); true }})"),
+    ];
+    for name in ["for_each", "map", "filter", "index_of", "find", "find_map", "some", "drain", "retain"] {
+        scripts.push(format!("{ARRAY} x.{name}(|| {{ this = grow(); () }})"));
+    }
+    for name in ["reduce", "reduce_rev"] {
+        scripts.push(format!("{ARRAY} x.{name}(|r| {{ this = grow(); 0 }})"));
+    }
+    for name in ["map", "filter", "drain", "retain"] {
+        scripts.push(format!("{MAP} x.{name}(|k| {{ this = grow(); () }})"));
+    }
+
+    // 6 calls return more than 50 items, so it must stop there instead of calling for all 20 items
+    for script in scripts {
+        calls.store(0, Ordering::Relaxed);
+        assert!(matches!(*engine.run(&script).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)), "{script}");
+        assert_eq!(calls.load(Ordering::Relaxed), 6, "{script}");
+    }
+
+    // Data within the limits still works, no matter how many times
+    engine
+        .run("let x = [[1, 2, 3, 4], [5, 6, 7, 8]]; for i in 0..100 { x.for_each(|| this = [this[0], 2, 3, 4]); }")
+        .unwrap();
+
+    // Moving data between items does not add any
+    engine
+        .run("let x = []; x.pad(20, [1]); for i in 0..100 { x.for_each(|i| this = if i % 2 == 0 { [1, 2] } else { [] }); x.for_each(|i| this = if i % 2 == 0 { [] } else { [1, 2] }); }")
+        .unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "no_index"))]
+#[cfg(not(feature = "no_object"))]
+fn test_split_max_array_size() {
+    let mut engine = Engine::new();
+    engine.set_max_array_size(4);
+
+    for expr in ["to_chars()", "split()", "split(' ')", "split(\" \")", "split(' ', 9)", "split(\" \", 9)", "split_rev(' ')", "split_rev(\" \")", "split_rev(' ', 9)", "split_rev(\" \", 9)"] {
+        let (fits, too_long) = if expr == "to_chars()" { ("abcd", "abcde") } else { ("a b c d", "a b c d e") };
+
+        assert_eq!(engine.eval::<INT>(&format!("let x = \"{fits}\"; let y = x.{expr}; len(y)")).unwrap(), 4, "{expr}");
+        assert!(matches!(*engine.run(&format!("let x = \"{too_long}\"; x.{expr}")).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)), "{expr}");
+    }
 }

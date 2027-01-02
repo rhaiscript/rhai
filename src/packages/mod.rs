@@ -14,6 +14,7 @@ pub(crate) mod arithmetic;
 pub(crate) mod array_basic;
 pub(crate) mod bit_field;
 pub(crate) mod blob_basic;
+mod data_growth;
 #[cfg(not(feature = "no_ast"))]
 pub(crate) mod debugging;
 pub(crate) mod fn_basic;

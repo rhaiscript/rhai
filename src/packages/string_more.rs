@@ -18,6 +18,24 @@ def_package! {
     }
 }
 
+/// Collect the parts of a string into an array, stopping once there are more than the maximum
+/// array size.
+#[cfg(not(feature = "no_index"))]
+fn collect_parts<T: Into<Dynamic>>(
+    _ctx: &NativeCallContext,
+    parts: impl Iterator<Item = T>,
+) -> RhaiResultOf<crate::Array> {
+    #[cfg(not(feature = "unchecked"))]
+    if _ctx.engine().max_array_size() > 0 {
+        let max = _ctx.engine().max_array_size();
+        let array: crate::Array = parts.take(max.saturating_add(1)).map(Into::into).collect();
+        _ctx.engine().throw_on_size((array.len(), 0, 0))?;
+        return Ok(array);
+    }
+
+    Ok(parts.map(Into::into).collect())
+}
+
 #[export_module(manifest)]
 mod string_functions {
     #[rhai_fn(name = "+", pure)]
@@ -1218,19 +1236,20 @@ mod string_functions {
     ///
     /// print(text);        // prints "*, world! *, foobar!"
     /// ```
-    #[rhai_fn(name = "replace")]
+    #[rhai_fn(name = "replace", return_raw)]
     pub fn replace_string_with_char(
+        ctx: NativeCallContext,
         string: &mut ImmutableString,
         find_string: &str,
         substitute_character: char,
-    ) {
-        if string.is_empty() {
-            return;
-        }
-
-        *string = string
-            .replace(find_string, &substitute_character.to_string())
-            .into();
+    ) -> RhaiResultOf<()> {
+        let mut buf = [0; 4];
+        replace(
+            ctx,
+            string,
+            find_string,
+            substitute_character.encode_utf8(&mut buf),
+        )
     }
     /// Replace all occurrences of the specified character in the string with another string.
     ///
@@ -1243,19 +1262,20 @@ mod string_functions {
     ///
     /// print(text);        // prints "he(^)(^)o, wor(^)d! he(^)(^)o, foobar!"
     /// ```
-    #[rhai_fn(name = "replace")]
+    #[rhai_fn(name = "replace", return_raw)]
     pub fn replace_char_with_string(
+        ctx: NativeCallContext,
         string: &mut ImmutableString,
         find_character: char,
         substitute_string: &str,
-    ) {
-        if string.is_empty() {
-            return;
-        }
-
-        *string = string
-            .replace(&find_character.to_string(), substitute_string)
-            .into();
+    ) -> RhaiResultOf<()> {
+        let mut buf = [0; 4];
+        replace(
+            ctx,
+            string,
+            find_character.encode_utf8(&mut buf),
+            substitute_string,
+        )
     }
     /// Replace all occurrences of the specified character in the string with another character.
     ///
@@ -1268,22 +1288,20 @@ mod string_functions {
     ///
     /// print(text);        // prints "he**o, wor*d! he**o, foobar!"
     /// ```
-    #[rhai_fn(name = "replace")]
+    #[rhai_fn(name = "replace", return_raw)]
     pub fn replace_char(
+        ctx: NativeCallContext,
         string: &mut ImmutableString,
         find_character: char,
         substitute_character: char,
-    ) {
-        if string.is_empty() {
-            return;
-        }
-
-        *string = string
-            .replace(
-                &find_character.to_string(),
-                &substitute_character.to_string(),
-            )
-            .into();
+    ) -> RhaiResultOf<()> {
+        let mut buf = [0; 4];
+        replace_char_with_string(
+            ctx,
+            string,
+            find_character,
+            substitute_character.encode_utf8(&mut buf),
+        )
     }
 
     /// Pad the string to at least the specified number of characters with the specified `character`.
@@ -1563,12 +1581,12 @@ mod string_functions {
         ///
         /// print(text.to_chars());     // prints "['h', 'e', 'l', 'l', 'o']"
         /// ```
-        #[rhai_fn(name = "to_chars")]
-        pub fn to_chars(string: &str) -> Array {
+        #[rhai_fn(name = "to_chars", return_raw)]
+        pub fn to_chars(ctx: NativeCallContext, string: &str) -> RhaiResultOf<Array> {
             if string.is_empty() {
-                Array::new()
+                Ok(Array::new())
             } else {
-                string.chars().map(Into::into).collect()
+                super::collect_parts(&ctx, string.chars())
             }
         }
         /// Split the string into segments based on whitespaces, returning an array of the segments.
@@ -1580,12 +1598,15 @@ mod string_functions {
         ///
         /// print(text.split());        // prints ["hello,", "world!", "hello,", "foo!"]
         /// ```
-        #[rhai_fn(name = "split", pure)]
-        pub fn split_whitespace(string: &mut ImmutableString) -> Array {
+        #[rhai_fn(name = "split", pure, return_raw)]
+        pub fn split_whitespace(
+            ctx: NativeCallContext,
+            string: &mut ImmutableString,
+        ) -> RhaiResultOf<Array> {
             if string.is_empty() {
-                vec![string.clone().into()]
+                Ok(vec![string.clone().into()])
             } else {
-                string.split_whitespace().map(Into::into).collect()
+                super::collect_parts(&ctx, string.split_whitespace())
             }
         }
         /// Split the string into segments based on a `delimiter` string, returning an array of the segments.
@@ -1597,12 +1618,16 @@ mod string_functions {
         ///
         /// print(text.split("ll"));    // prints ["he", "o, world! he", "o, foo!"]
         /// ```
-        #[rhai_fn(pure)]
-        pub fn split(string: &mut ImmutableString, delimiter: &str) -> Array {
+        #[rhai_fn(pure, return_raw)]
+        pub fn split(
+            ctx: NativeCallContext,
+            string: &mut ImmutableString,
+            delimiter: &str,
+        ) -> RhaiResultOf<Array> {
             if string.is_empty() || (!delimiter.is_empty() && !string.contains(delimiter)) {
-                vec![string.clone().into()]
+                Ok(vec![string.clone().into()])
             } else {
-                string.split(delimiter).map(Into::into).collect()
+                super::collect_parts(&ctx, string.split(delimiter))
             }
         }
         /// Split the string into at most the specified number of `segments` based on a `delimiter` string,
@@ -1617,16 +1642,21 @@ mod string_functions {
         ///
         /// print(text.split("ll", 2));     // prints ["he", "o, world! hello, foo!"]
         /// ```
-        #[rhai_fn(name = "split", pure)]
-        pub fn splitn(string: &mut ImmutableString, delimiter: &str, segments: INT) -> Array {
+        #[rhai_fn(name = "split", pure, return_raw)]
+        pub fn splitn(
+            ctx: NativeCallContext,
+            string: &mut ImmutableString,
+            delimiter: &str,
+            segments: INT,
+        ) -> RhaiResultOf<Array> {
             if segments <= 1
                 || string.is_empty()
                 || (!delimiter.is_empty() && !string.contains(delimiter))
             {
-                vec![string.clone().into()]
+                Ok(vec![string.clone().into()])
             } else {
                 let segments = usize::try_from(segments).unwrap_or(usize::MAX);
-                string.splitn(segments, delimiter).map(Into::into).collect()
+                super::collect_parts(&ctx, string.splitn(segments, delimiter))
             }
         }
         /// Split the string into segments based on a `delimiter` character, returning an array of the segments.
@@ -1638,12 +1668,16 @@ mod string_functions {
         ///
         /// print(text.split('l'));     // prints ["he", "", "o, wor", "d! he", "", "o, foo!"]
         /// ```
-        #[rhai_fn(name = "split", pure)]
-        pub fn split_char(string: &mut ImmutableString, delimiter: char) -> Array {
+        #[rhai_fn(name = "split", pure, return_raw)]
+        pub fn split_char(
+            ctx: NativeCallContext,
+            string: &mut ImmutableString,
+            delimiter: char,
+        ) -> RhaiResultOf<Array> {
             if string.is_empty() || !string.contains(delimiter) {
-                vec![string.clone().into()]
+                Ok(vec![string.clone().into()])
             } else {
-                string.split(delimiter).map(Into::into).collect()
+                super::collect_parts(&ctx, string.split(delimiter))
             }
         }
         /// Split the string into at most the specified number of `segments` based on a `delimiter` character,
@@ -1658,13 +1692,18 @@ mod string_functions {
         ///
         /// print(text.split('l', 3));      // prints ["he", "", "o, world! hello, foo!"]
         /// ```
-        #[rhai_fn(name = "split", pure)]
-        pub fn splitn_char(string: &mut ImmutableString, delimiter: char, segments: INT) -> Array {
+        #[rhai_fn(name = "split", pure, return_raw)]
+        pub fn splitn_char(
+            ctx: NativeCallContext,
+            string: &mut ImmutableString,
+            delimiter: char,
+            segments: INT,
+        ) -> RhaiResultOf<Array> {
             if segments <= 1 || string.is_empty() || !string.contains(delimiter) {
-                [string.clone().into()].into()
+                Ok(vec![string.clone().into()])
             } else {
                 let segments = usize::try_from(segments).unwrap_or(usize::MAX);
-                string.splitn(segments, delimiter).map(Into::into).collect()
+                super::collect_parts(&ctx, string.splitn(segments, delimiter))
             }
         }
         /// Split the string into segments based on a `delimiter` string, returning an array of the
@@ -1677,12 +1716,16 @@ mod string_functions {
         ///
         /// print(text.split_rev("ll"));    // prints ["o, foo!", "o, world! he", "he"]
         /// ```
-        #[rhai_fn(name = "split_rev", pure)]
-        pub fn rsplit(string: &mut ImmutableString, delimiter: &str) -> Array {
+        #[rhai_fn(name = "split_rev", pure, return_raw)]
+        pub fn rsplit(
+            ctx: NativeCallContext,
+            string: &mut ImmutableString,
+            delimiter: &str,
+        ) -> RhaiResultOf<Array> {
             if string.is_empty() || (!delimiter.is_empty() && !string.contains(delimiter)) {
-                vec![string.clone().into()]
+                Ok(vec![string.clone().into()])
             } else {
-                string.rsplit(delimiter).map(Into::into).collect()
+                super::collect_parts(&ctx, string.rsplit(delimiter))
             }
         }
         /// Split the string into at most a specified number of `segments` based on a `delimiter` string,
@@ -1697,19 +1740,21 @@ mod string_functions {
         ///
         /// print(text.split_rev("ll", 2));     // prints ["o, foo!", "hello, world! he"]
         /// ```
-        #[rhai_fn(name = "split_rev", pure)]
-        pub fn rsplitn(string: &mut ImmutableString, delimiter: &str, segments: INT) -> Array {
+        #[rhai_fn(name = "split_rev", pure, return_raw)]
+        pub fn rsplitn(
+            ctx: NativeCallContext,
+            string: &mut ImmutableString,
+            delimiter: &str,
+            segments: INT,
+        ) -> RhaiResultOf<Array> {
             if segments <= 1
                 || string.is_empty()
                 || (!delimiter.is_empty() && !string.contains(delimiter))
             {
-                vec![string.clone().into()]
+                Ok(vec![string.clone().into()])
             } else {
                 let segments = usize::try_from(segments).unwrap_or(usize::MAX);
-                string
-                    .rsplitn(segments, delimiter)
-                    .map(Into::into)
-                    .collect()
+                super::collect_parts(&ctx, string.rsplitn(segments, delimiter))
             }
         }
         /// Split the string into segments based on a `delimiter` character, returning an array of
@@ -1722,12 +1767,16 @@ mod string_functions {
         ///
         /// print(text.split_rev('l'));     // prints ["o, foo!", "", "d! he", "o, wor", "", "he"]
         /// ```
-        #[rhai_fn(name = "split_rev", pure)]
-        pub fn rsplit_char(string: &mut ImmutableString, delimiter: char) -> Array {
+        #[rhai_fn(name = "split_rev", pure, return_raw)]
+        pub fn rsplit_char(
+            ctx: NativeCallContext,
+            string: &mut ImmutableString,
+            delimiter: char,
+        ) -> RhaiResultOf<Array> {
             if string.is_empty() || !string.contains(delimiter) {
-                vec![string.clone().into()]
+                Ok(vec![string.clone().into()])
             } else {
-                string.rsplit(delimiter).map(Into::into).collect()
+                super::collect_parts(&ctx, string.rsplit(delimiter))
             }
         }
         /// Split the string into at most the specified number of `segments` based on a `delimiter` character,
@@ -1742,16 +1791,18 @@ mod string_functions {
         ///
         /// print(text.split('l', 3));      // prints ["o, foo!", "", "hello, world! he"
         /// ```
-        #[rhai_fn(name = "split_rev", pure)]
-        pub fn rsplitn_char(string: &mut ImmutableString, delimiter: char, segments: INT) -> Array {
+        #[rhai_fn(name = "split_rev", pure, return_raw)]
+        pub fn rsplitn_char(
+            ctx: NativeCallContext,
+            string: &mut ImmutableString,
+            delimiter: char,
+            segments: INT,
+        ) -> RhaiResultOf<Array> {
             if segments <= 1 || string.is_empty() || !string.contains(delimiter) {
-                [string.clone().into()].into()
+                Ok(vec![string.clone().into()])
             } else {
                 let segments = usize::try_from(segments).unwrap_or(usize::MAX);
-                string
-                    .rsplitn(segments, delimiter)
-                    .map(Into::into)
-                    .collect()
+                super::collect_parts(&ctx, string.rsplitn(segments, delimiter))
             }
         }
     }
