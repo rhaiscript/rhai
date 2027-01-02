@@ -1687,15 +1687,29 @@ impl Lowering {
     }
 
     /// Lower one expression, leaving its value on the stack.
+    ///
+    /// Use this when the next op emitted takes the value off again, or when
+    /// nothing that could hold a `break` or `continue` is lowered while it is
+    /// there (e.g. a condition, or the last thing in a block). Otherwise use
+    /// [`Lowering::operand`].
+    ///
+    /// Leaves `stack_surplus` as it was, so the value itself is not counted, and
+    /// neither are the operands lowered on the way to it: by the end they have
+    /// been consumed.
     fn expression(&mut self, expr: &Expr) {
         let stack_surplus = self.stack_surplus;
         self.lower_expression(expr);
         self.stack_surplus = stack_surplus;
     }
 
-    /// Lower an expression whose value stays on the stack while the rest of the
-    /// enclosing expression or statement is lowered, so that a `break` or
-    /// `continue` in there drops it.
+    /// Lower one expression, leaving its value on the stack, and count that value
+    /// in `stack_surplus`.
+    ///
+    /// Use this when more expressions are lowered before the value is consumed
+    /// (e.g. call arguments, array elements or a `switch` subject), so that a
+    /// `break` or `continue` in one of them drops it. The enclosing
+    /// [`Lowering::expression`] or [`Lowering::statement`] takes the count off
+    /// again.
     fn operand(&mut self, expr: &Expr) {
         self.expression(expr);
         self.stack_surplus += 1;
