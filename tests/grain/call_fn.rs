@@ -102,6 +102,31 @@ fn eval_ast_off_skips_the_main_chunk() {
     assert!(scope.get_value::<INT>("started").is_none());
 }
 
+/// An error or `exit` has already removed the arguments from the scope when the
+/// call gets to remove them.
+#[test]
+fn a_call_that_keeps_the_scope_can_fail_or_exit() {
+    let engine = Engine::new();
+
+    for source in ["fn f(n) { let x = 1; throw n; }", "fn f(n) { let x = 1; { let y = 2; x + missing } }", "fn g(n) { throw n; } fn f(n) { let x = 1; g(n) }", "fn f(n) { let x = 1; exit(n); }"] {
+        let ast = engine.compile(source).unwrap();
+        let program = Compiler::new().compile(&ast);
+        let options = || CallFnOptions::new().rewind_scope(false);
+
+        let mut walked = Scope::new();
+        walked.push("host", 123 as INT);
+        let mut run = walked.clone();
+
+        let _ = engine.call_fn_with_options::<INT>(options(), &mut walked, &ast, "f", (42 as INT,));
+        let _ = Vm::new(&engine).call_fn_with_options::<INT>(options(), &mut run, &program, "f", (42 as INT,));
+
+        for scope in [walked, run] {
+            assert_eq!(scope.get_value::<INT>("host"), Some(123), "{source}");
+            assert!(!scope.contains("n"), "{source}");
+        }
+    }
+}
+
 #[test]
 fn an_error_inside_a_call_carries_the_program_source() {
     let engine = Engine::new();
