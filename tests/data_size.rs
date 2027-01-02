@@ -563,28 +563,25 @@ fn test_blob_char_assignment_size() {
 }
 
 #[test]
-#[cfg(not(feature = "no_object"))]
-fn test_aggregate_size_includes_map_keys_and_curry() {
+#[cfg(all(not(feature = "no_object"), not(feature = "no_index")))]
+fn test_aggregate_size_includes_map_keys() {
     let mut engine = Engine::new();
     engine.set_max_string_size(100);
     engine.set_max_map_size(100);
-    #[cfg(not(feature = "no_index"))]
-    engine.set_max_array_size(100);
     engine.set_max_operations(1_000_000);
 
-    // Clean controls: small keys and a small curried argument stay legal.
+    // Clean control: small keys stay legal.
     assert_eq!(
         engine
             .eval::<INT>(
                 r#"
-                    fn id(x) { x.len() }
                     let m = #{};
                     for i in 0..10 { m["k" + i] = i; }
-                    m.len() + Fn("id").curry("abc").call()
+                    m.len()
                 "#
             )
             .unwrap(),
-        13
+        10
     );
 
     // 90 keys of about 92 bytes each: every key is under the string limit
@@ -603,8 +600,31 @@ fn test_aggregate_size_includes_map_keys_and_curry() {
             .unwrap_err(),
         EvalAltResult::ErrorDataTooLarge(..)
     ));
+}
 
-    // The same aggregate held in curried arguments of function pointers.
+#[test]
+#[cfg(not(feature = "no_function"))]
+fn test_aggregate_size_includes_curry() {
+    let mut engine = Engine::new();
+    engine.set_max_string_size(100);
+    #[cfg(not(feature = "no_index"))]
+    engine.set_max_array_size(100);
+    engine.set_max_operations(1_000_000);
+
+    // Clean control: a small curried argument stays legal.
+    assert_eq!(
+        engine
+            .eval::<INT>(
+                r#"
+                    fn id(x) { x.len() }
+                    Fn("id").curry("abc").call()
+                "#
+            )
+            .unwrap(),
+        3
+    );
+
+    // Aggregate string size held in curried arguments of function pointers.
     assert!(matches!(
         *engine
             .run(
