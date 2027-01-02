@@ -103,6 +103,11 @@ mod bit_field_functions {
     /// ```
     #[rhai_fn(name = "get_bits", return_raw)]
     pub fn get_bits_range_inclusive(value: INT, range: InclusiveRange) -> RhaiResultOf<INT> {
+        // Open-ended `start..=` is stored as `start..=INT::MAX`.
+        if *range.end() == INT::MAX {
+            return get_bits_range(value, *range.start()..INT::MAX);
+        }
+
         let from = INT::max(*range.start(), 0);
         let to = INT::max(*range.end(), from - 1);
 
@@ -193,6 +198,11 @@ mod bit_field_functions {
         range: InclusiveRange,
         new_value: INT,
     ) -> RhaiResultOf<()> {
+        // Open-ended `start..=` is stored as `start..=INT::MAX`.
+        if *range.end() == INT::MAX {
+            return set_bits_range(value, *range.start()..INT::MAX, new_value);
+        }
+
         let from = INT::max(*range.start(), 0);
         let to = INT::max(*range.end(), from - 1);
 
