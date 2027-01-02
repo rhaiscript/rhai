@@ -168,30 +168,6 @@ impl Engine {
         Ok(value)
     }
 
-    /// Add the size of a [`Dynamic`] to a running total, and raise an error if the total exceeds
-    /// any limit.
-    ///
-    /// Use this when a native function collects values returned by a script: each value may be up to
-    /// the limit, so the collection can be far over it before the function returns.
-    #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
-    pub(crate) fn add_data_size(
-        &self,
-        total: &mut (usize, usize, usize),
-        value: &Dynamic,
-    ) -> RhaiResultOf<()> {
-        // If no data size limits, just return
-        if !self.has_data_size_limit() {
-            return Ok(());
-        }
-
-        let (a, m, s) = calc_data_sizes(value, true);
-        total.0 += a;
-        total.1 += m;
-        total.2 += s;
-
-        self.throw_on_size(*total)
-    }
-
     /// Raise an error if the size of a [`Dynamic`] is out of limits (if any).
     ///
     /// Not available under `unchecked`.

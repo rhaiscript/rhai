@@ -1,6 +1,7 @@
 #![cfg(not(feature = "no_object"))]
 
 use crate::engine::OP_EQUALS;
+use crate::packages::data_growth::DataGrowth;
 use crate::plugin::*;
 use crate::{def_package, Dynamic, FnPtr, Map, NativeCallContext, RhaiResultOf, ERR, INT};
 #[cfg(feature = "no_std")]
@@ -340,24 +341,12 @@ mod map_functions {
         }
 
         let mut result = Map::new();
-
-        // Each call can return data up to the limits
-        #[cfg(not(feature = "unchecked"))]
-        let mut total = (0, 0, 0);
+        let mut growth = DataGrowth::default();
+        let mut result_growth = DataGrowth::default();
 
         for (key, item) in map.iter_mut() {
-            let value = mapper.call_raw_with_extra_args(
-                "map",
-                &ctx,
-                Some(item),
-                [key.into()],
-                [],
-                Some(1),
-            )?;
-
-            #[cfg(not(feature = "unchecked"))]
-            ctx.engine().add_data_size(&mut total, &value)?;
-
+            let value = growth.call(&ctx, &mapper, "map", item, [key.into()], [], Some(1))?;
+            result_growth.add(&ctx, &value)?;
             result.insert(key.clone(), value);
         }
 
@@ -391,10 +380,11 @@ mod map_functions {
         }
 
         let mut result = Map::new();
+        let mut growth = DataGrowth::default();
 
         for (key, item) in map.iter_mut() {
-            if filter
-                .call_raw_with_extra_args("filter", &ctx, Some(item), [key.into()], [], Some(1))?
+            if growth
+                .call(&ctx, &filter, "filter", item, [key.into()], [], Some(1))?
                 .as_bool()
                 .unwrap_or(false)
             {
@@ -438,6 +428,7 @@ mod map_functions {
         let mut drained = Map::new();
         let mut retained = Map::new();
         let mut error = None;
+        let mut growth = DataGrowth::default();
 
         for (key, mut value) in mem::take(map) {
             if error.is_some() {
@@ -445,10 +436,11 @@ mod map_functions {
                 continue;
             }
 
-            match filter.call_raw_with_extra_args(
-                "drain",
+            match growth.call(
                 &ctx,
-                Some(&mut value),
+                &filter,
+                "drain",
+                &mut value,
                 [key.clone().into()],
                 [],
                 Some(1),
@@ -505,6 +497,7 @@ mod map_functions {
         let mut drained = Map::new();
         let mut retained = Map::new();
         let mut error = None;
+        let mut growth = DataGrowth::default();
 
         for (key, mut value) in mem::take(map) {
             if error.is_some() {
@@ -512,10 +505,11 @@ mod map_functions {
                 continue;
             }
 
-            match filter.call_raw_with_extra_args(
-                "retain",
+            match growth.call(
                 &ctx,
-                Some(&mut value),
+                &filter,
+                "retain",
+                &mut value,
                 [key.clone().into()],
                 [],
                 Some(1),

@@ -4,6 +4,7 @@
 use crate::api::deprecated::deprecated_array_functions;
 use crate::engine::OP_EQUALS;
 use crate::eval::{calc_index, calc_offset_len};
+use crate::packages::data_growth::DataGrowth;
 use crate::plugin::*;
 use crate::types::fn_ptr::FnPtrType;
 use crate::{
@@ -40,11 +41,13 @@ pub(crate) fn index_of_start_inner(
         return Ok(-1);
     }
     let (start, ..) = calc_offset_len(array.len(), start, 0);
+    let mut growth = DataGrowth::default();
+
     for (i, item) in array.iter_mut().enumerate().skip(start) {
         let ex = [INT::try_from(i).unwrap_or(INT::MAX).into()];
 
-        if filter
-            .call_raw_with_extra_args("index_of", &ctx, Some(item), [], ex, Some(0))?
+        if growth
+            .call(ctx, &filter, "index_of", item, [], ex, Some(0))?
             .as_bool()
             .unwrap_or(false)
         {
@@ -675,18 +678,12 @@ pub mod array_functions {
             return Ok(());
         }
 
-        // Each call can grow its item up to the limits
-        #[cfg(not(feature = "unchecked"))]
-        let mut total = (0, 0, 0);
+        let mut growth = DataGrowth::default();
 
         for (i, item) in array.iter_mut().enumerate() {
             let ex = [INT::try_from(i).unwrap_or(INT::MAX).into()];
 
-            let _ =
-                map.call_raw_with_extra_args("for_each", &ctx, Some(&mut *item), [], ex, None)?;
-
-            #[cfg(not(feature = "unchecked"))]
-            ctx.engine().add_data_size(&mut total, item)?;
+            let _ = growth.call(&ctx, &map, "for_each", item, [], ex, None)?;
         }
 
         Ok(())
@@ -726,18 +723,13 @@ pub mod array_functions {
         }
 
         let mut ar = Array::with_capacity(array.len());
-
-        // Each call can return data up to the limits
-        #[cfg(not(feature = "unchecked"))]
-        let mut total = (0, 0, 0);
+        let mut growth = DataGrowth::default();
+        let mut ar_growth = DataGrowth::default();
 
         for (i, item) in array.iter_mut().enumerate() {
             let ex = [INT::try_from(i).unwrap_or(INT::MAX).into()];
-            let value = map.call_raw_with_extra_args("map", &ctx, Some(item), [], ex, Some(0))?;
-
-            #[cfg(not(feature = "unchecked"))]
-            ctx.engine().add_data_size(&mut total, &value)?;
-
+            let value = growth.call(&ctx, &map, "map", item, [], ex, Some(0))?;
+            ar_growth.add(&ctx, &value)?;
             ar.push(value);
         }
 
@@ -778,12 +770,13 @@ pub mod array_functions {
         }
 
         let mut ar = Array::new();
+        let mut growth = DataGrowth::default();
 
         for (i, item) in array.iter_mut().enumerate() {
             let ex = [INT::try_from(i).unwrap_or(INT::MAX).into()];
 
-            if filter
-                .call_raw_with_extra_args("filter", &ctx, Some(item), [], ex, Some(0))?
+            if growth
+                .call(&ctx, &filter, "filter", item, [], ex, Some(0))?
                 .as_bool()
                 .unwrap_or(false)
             {
@@ -1181,11 +1174,12 @@ pub mod array_functions {
 
         let (start, ..) = calc_offset_len(array.len(), start, 0);
 
+        let mut growth = DataGrowth::default();
+
         for (i, item) in array.iter_mut().enumerate().skip(start) {
             let ex = [INT::try_from(i).unwrap_or(INT::MAX).into()];
 
-            let value =
-                filter.call_raw_with_extra_args("find_map", &ctx, Some(item), [], ex, Some(0))?;
+            let value = growth.call(&ctx, &filter, "find_map", item, [], ex, Some(0))?;
 
             if !value.is_unit() {
                 return Ok(value);
@@ -1224,11 +1218,13 @@ pub mod array_functions {
             return Ok(false);
         }
 
+        let mut growth = DataGrowth::default();
+
         for (i, item) in array.iter_mut().enumerate() {
             let ex = [INT::try_from(i).unwrap_or(INT::MAX).into()];
 
-            if filter
-                .call_raw_with_extra_args("some", &ctx, Some(item), [], ex, Some(0))?
+            if growth
+                .call(&ctx, &filter, "some", item, [], ex, Some(0))?
                 .as_bool()
                 .unwrap_or(false)
             {
@@ -1268,11 +1264,13 @@ pub mod array_functions {
             return Ok(true);
         }
 
+        let mut growth = DataGrowth::default();
+
         for (i, item) in array.iter_mut().enumerate() {
             let ex = [INT::try_from(i).unwrap_or(INT::MAX).into()];
 
-            if !filter
-                .call_raw_with_extra_args("all", &ctx, Some(item), [], ex, Some(0))?
+            if !growth
+                .call(&ctx, &filter, "all", item, [], ex, Some(0))?
                 .as_bool()
                 .unwrap_or(false)
             {
@@ -1404,12 +1402,14 @@ pub mod array_functions {
             return Ok(initial);
         }
 
+        let mut growth = DataGrowth::default();
+
         array
             .iter_mut()
             .enumerate()
             .try_fold(initial, |result, (i, item)| {
                 let ex = [INT::try_from(i).unwrap_or(INT::MAX).into()];
-                reducer.call_raw_with_extra_args("reduce", &ctx, Some(item), [result], ex, Some(1))
+                growth.call(&ctx, &reducer, "reduce", item, [result], ex, Some(1))
             })
     }
     /// Reduce an array by iterating through all elements, in _reverse_ order,
@@ -1476,6 +1476,7 @@ pub mod array_functions {
         }
 
         let len = array.len();
+        let mut growth = DataGrowth::default();
 
         array
             .iter_mut()
@@ -1484,14 +1485,7 @@ pub mod array_functions {
             .try_fold(initial, |result, (i, item)| {
                 let ex = [INT::try_from(len - 1 - i).unwrap_or(INT::MAX).into()];
 
-                reducer.call_raw_with_extra_args(
-                    "reduce_rev",
-                    &ctx,
-                    Some(item),
-                    [result],
-                    ex,
-                    Some(1),
-                )
+                growth.call(&ctx, &reducer, "reduce_rev", item, [result], ex, Some(1))
             })
     }
     /// Iterate through all elements in two arrays, applying a `mapper` function to them,
@@ -1528,9 +1522,7 @@ pub mod array_functions {
             return Ok(Array::new());
         }
 
-        // Each call can return data up to the limits
-        #[cfg(not(feature = "unchecked"))]
-        let mut total = (0, 0, 0);
+        let mut growth = DataGrowth::default();
 
         array1
             .iter_mut()
@@ -1545,10 +1537,7 @@ pub mod array_functions {
                     [INT::try_from(i).unwrap_or(INT::MAX).into()],
                     None,
                 )?;
-
-                #[cfg(not(feature = "unchecked"))]
-                ctx.engine().add_data_size(&mut total, &value)?;
-
+                growth.add(&ctx, &value)?;
                 Ok(value)
             })
             .collect()
@@ -1984,6 +1973,7 @@ pub mod array_functions {
         }
 
         let mut drained = Array::with_capacity(array.len());
+        let mut growth = DataGrowth::default();
 
         let mut i = 0;
         let mut x = 0;
@@ -1991,8 +1981,8 @@ pub mod array_functions {
         while x < array.len() {
             let ex = [(i as INT).into()];
 
-            if filter
-                .call_raw_with_extra_args("drain", &ctx, Some(&mut array[x]), [], ex, Some(0))?
+            if growth
+                .call(&ctx, &filter, "drain", &mut array[x], [], ex, Some(0))?
                 .as_bool()
                 .unwrap_or(false)
             {
@@ -2131,6 +2121,7 @@ pub mod array_functions {
         }
 
         let mut drained = Array::new();
+        let mut growth = DataGrowth::default();
 
         let mut i = 0;
         let mut x = 0;
@@ -2138,8 +2129,8 @@ pub mod array_functions {
         while x < array.len() {
             let ex = [(i as INT).into()];
 
-            if filter
-                .call_raw_with_extra_args("retain", &ctx, Some(&mut array[x]), [], ex, Some(0))?
+            if growth
+                .call(&ctx, &filter, "retain", &mut array[x], [], ex, Some(0))?
                 .as_bool()
                 .unwrap_or(false)
             {

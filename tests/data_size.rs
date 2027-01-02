@@ -588,12 +588,21 @@ fn test_callbacks_data_size() {
     const ARRAY: &str = "let x = []; x.pad(20, 0);";
     const MAP: &str = "let x = #{}; for i in 0..20 { x[`k${i}`] = 0; }";
 
-    let scripts = [
+    let mut scripts = vec![
         format!("{ARRAY} fn f(v) {{ grow() }} x.map(f)"),
         format!("{ARRAY} fn f(a, b) {{ grow() }} x.zip(x, f)"),
-        format!("{ARRAY} fn f() {{ this = grow(); }} x.for_each(f)"),
         format!("{MAP} fn f(k, v) {{ grow() }} x.map(f)"),
+        format!("{ARRAY} x.all(|| {{ this = grow(); true }})"),
     ];
+    for name in ["for_each", "map", "filter", "index_of", "find", "find_map", "some", "drain", "retain"] {
+        scripts.push(format!("{ARRAY} x.{name}(|| {{ this = grow(); () }})"));
+    }
+    for name in ["reduce", "reduce_rev"] {
+        scripts.push(format!("{ARRAY} x.{name}(|r| {{ this = grow(); 0 }})"));
+    }
+    for name in ["map", "filter", "drain", "retain"] {
+        scripts.push(format!("{MAP} x.{name}(|k| {{ this = grow(); () }})"));
+    }
 
     // 6 calls return more than 50 items, so it must stop there instead of calling for all 20 items
     for script in scripts {
@@ -606,4 +615,24 @@ fn test_callbacks_data_size() {
     engine
         .run("let x = [[1, 2, 3, 4], [5, 6, 7, 8]]; for i in 0..100 { x.for_each(|| this = [this[0], 2, 3, 4]); }")
         .unwrap();
+
+    // Moving data between items does not add any
+    engine
+        .run("let x = []; x.pad(20, [1]); for i in 0..100 { x.for_each(|i| this = if i % 2 == 0 { [1, 2] } else { [] }); x.for_each(|i| this = if i % 2 == 0 { [] } else { [1, 2] }); }")
+        .unwrap();
+}
+
+#[test]
+#[cfg(not(feature = "no_index"))]
+#[cfg(not(feature = "no_object"))]
+fn test_split_max_array_size() {
+    let mut engine = Engine::new();
+    engine.set_max_array_size(4);
+
+    for expr in ["to_chars()", "split()", "split(' ')", "split(\" \")", "split(' ', 9)", "split(\" \", 9)", "split_rev(' ')", "split_rev(\" \")", "split_rev(' ', 9)", "split_rev(\" \", 9)"] {
+        let (fits, too_long) = if expr == "to_chars()" { ("abcd", "abcde") } else { ("a b c d", "a b c d e") };
+
+        assert_eq!(engine.eval::<INT>(&format!("let x = \"{fits}\"; let y = x.{expr}; len(y)")).unwrap(), 4, "{expr}");
+        assert!(matches!(*engine.run(&format!("let x = \"{too_long}\"; x.{expr}")).unwrap_err(), EvalAltResult::ErrorDataTooLarge(..)), "{expr}");
+    }
 }

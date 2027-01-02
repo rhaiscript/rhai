@@ -10,6 +10,8 @@ Bug fixes
 * Calling a function with `rewind_scope(false)` in Rhai Grain no longer panics when the function has parameters and fails or calls `exit` (thanks [`@alex00010`](https://github.com/alex00010) [`#1335`](https://github.com/rhaiscript/rhai/pull/1335)).
 * In Rhai Grain, a callback or a custom syntax input can no longer modify a constant through `this` (e.g. `X.map(|| { this += 1; this })`). It now raises an error, like the AST walker (thanks [`@alex00010`](https://github.com/alex00010) [`#1333`](https://github.com/rhaiscript/rhai/pull/1333)).
 * Deserializing a BLOB with `serde` into a Rust sequence (e.g. `Vec<u8>` or `[u8; 4]`) or a borrowed `&[u8]` now works, instead of getting an `Output type incorrect: blob (expecting Blob)` error (thanks [`@lagom777`](https://github.com/lagom777) [`#1337`](https://github.com/rhaiscript/rhai/pull/1337)).
+* Array and object map functions that take a callback (e.g. `map`, `zip` and `for_each`) now check the data size limits after each callback, so data inside the limits can no longer be combined into up to the square of a limit before the check (thanks [`@koumei7s`](https://github.com/koumei7s) [`#1334`](https://github.com/rhaiscript/rhai/pull/1334)).
+* String `replace` with a character, `to_chars`, `split` and `split_rev` now stop at the data size limits instead of checking only after the whole result is built (thanks [`@koumei7s`](https://github.com/koumei7s) [`#1334`](https://github.com/rhaiscript/rhai/pull/1334)).
 
 
 Version 1.28.1
@@ -52,7 +54,6 @@ Bug fixes
 * Assigning to a property of a constant object map (e.g. `const x = #{a: 1}; x.a = 2`) now gives the name of the constant in the error, instead of `Cannot modify constant` without a name (thanks [`@menttii`](https://github.com/menttii) [`#1321`](https://github.com/rhaiscript/rhai/pull/1321)).
 * A closure can no longer modify a constant that it captures (e.g. `const x = 1; let f = || { x = 2; x };`) when the script is optimized. It is now an error, as without optimization (thanks [`@Vedantaware15`](https://github.com/Vedantaware15) [`#1327`](https://github.com/rhaiscript/rhai/pull/1327)).
 * Assigning to a bit of a BLOB byte (e.g. `x[1][0] = true`), or to a part of a bit-field range or string slice (e.g. `x[8..16][0] = true` or `s[6..11][0] = 'W'`), now changes the original value instead of a copy (thanks [`@AyazAI`](https://github.com/AyazAI) [`#1329`](https://github.com/rhaiscript/rhai/pull/1329)).
-* String `replace` with a character to find and a string substitute, array `map`, `zip` and `for_each`, and object map `map` now raise an error as soon as the result exceeds a data size limit. Before, data within the limits could make them allocate up to the square of the limit first (thanks [`@koumei7s`](https://github.com/koumei7s) [`#1334`](https://github.com/rhaiscript/rhai/pull/1334)).
 
 Enhancements
 ------------
