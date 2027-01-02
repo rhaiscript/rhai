@@ -295,6 +295,7 @@ fn applies_to_this_build(name: &str) -> bool {
             | "nested_containers"
             | "op_assign_indexed"
             | "string_char_assign"
+            | "string_slice_empty_assign"
             | "string_slice_inclusive"
             | "string_slice_nested_assign"
             | "string_slice_read"
@@ -720,6 +721,7 @@ pub const CASES: &[Case] = &[
     case("bitfield_nested_assign", "let x = 0; x[8..16][4..8] = 5; x"),
     case("blob_byte_bit_assign", "let x = blob(3, 0); x[1][0] = true; x"),
     case("string_char_assign", r#"let s = "hello"; s[0] = 'H'; s"#),
+    case("string_slice_empty_assign", r#"let s = "abc"; s[2..-2] = "X"; s"#),
     case("string_slice_nested_assign", r#"let s = "hello world"; s[6..11][0] = 'W'; s"#),
     case("string_slice_read", r#"let s = "hello world"; s[0..5]"#),
     // The inclusive form is a different `TypeId` and a different pool tag, so
