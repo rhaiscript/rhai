@@ -1008,12 +1008,6 @@ fn can_fold_missing_property(engine: &Engine) -> bool {
     !engine.fail_on_invalid_map_property()
 }
 
-/// Is this [`Expr`] a variable or `this`?
-#[inline(always)]
-const fn is_variable_or_this(expr: &Expr) -> bool {
-    matches!(expr, Expr::Variable(..) | Expr::ThisPtr(..))
-}
-
 /// Optimize an [expression][Expr] that a function or method call may change in place, i.e. the
 /// start of a chain or the first argument of a function call.
 ///
@@ -1022,22 +1016,22 @@ const fn is_variable_or_this(expr: &Expr) -> bool {
 fn optimize_receiver(expr: &mut Expr, state: &mut OptimizerState) {
     if let Expr::Stmt(x) = expr {
         if let [Stmt::Expr(e)] = x.statements_mut().as_mut() {
-            if is_variable_or_this(e) {
+            if matches!(**e, Expr::Variable(..) | Expr::ThisPtr(..)) {
                 // The variable may be a constant
                 optimize_expr(e, state, false);
 
-                if is_variable_or_this(e) {
+                if matches!(**e, Expr::Variable(..) | Expr::ThisPtr(..)) {
                     return;
                 }
             }
         }
     }
 
-    let is_variable = is_variable_or_this(expr);
+    let is_variable = matches!(expr, Expr::Variable(..) | Expr::ThisPtr(..));
 
     optimize_expr(expr, state, false);
 
-    if !is_variable && is_variable_or_this(expr) {
+    if !is_variable && matches!(expr, Expr::Variable(..) | Expr::ThisPtr(..)) {
         let pos = expr.position();
         let stmt = Stmt::Expr(expr.take().into());
         *expr = Expr::Stmt(StmtBlock::new([stmt], pos, Position::NONE).into());
