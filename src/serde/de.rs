@@ -3,6 +3,8 @@
 use crate::api::formatting::map_std_type_name;
 use crate::types::dynamic::Union;
 use crate::{Dynamic, ImmutableString, LexError, Position, RhaiError, RhaiResultOf, ERR};
+#[cfg(not(feature = "no_index"))]
+use serde::de::value::SeqDeserializer;
 use serde::de::{Error, IntoDeserializer, Visitor};
 use serde::{Deserialize, Deserializer};
 #[cfg(feature = "no_std")]
@@ -397,7 +399,7 @@ impl<'de> Deserializer<'de> for DynamicDeserializer<'de> {
         return self
             .0
             .downcast_ref::<crate::Blob>()
-            .map_or_else(|| self.type_error(), |x| _visitor.visit_bytes(x));
+            .map_or_else(|| self.type_error(), |x| _visitor.visit_borrowed_bytes(x));
 
         #[cfg(feature = "no_index")]
         return self.type_error();
@@ -438,6 +440,15 @@ impl<'de> Deserializer<'de> for DynamicDeserializer<'de> {
     }
 
     fn deserialize_seq<V: Visitor<'de>>(self, _visitor: V) -> RhaiResultOf<V::Value> {
+        // `Vec<u8>` and `[u8; N]` are sequences to `serde`, not bytes.
+        #[cfg(not(feature = "no_index"))]
+        if let Some(blob) = self.0.downcast_ref::<crate::Blob>() {
+            let mut seq = SeqDeserializer::<_, RhaiError>::new(blob.iter().copied());
+            let value = _visitor.visit_seq(&mut seq)?;
+            seq.end()?;
+            return Ok(value);
+        }
+
         #[cfg(not(feature = "no_index"))]
         return self.0.downcast_ref::<crate::Array>().map_or_else(
             || self.type_error(),

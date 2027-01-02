@@ -435,7 +435,7 @@ pub struct Vm<'e> {
 /// `is_shared(this)` stays true inside the body and a write lands where every
 /// other holder can see it. It still goes back, because taking it left `UNIT`
 /// where the cell was.
-fn bind_this(receiver: &mut Dynamic) -> (Dynamic, bool) {
+pub(crate) fn bind_this(receiver: &mut Dynamic) -> (Dynamic, bool) {
     if receiver.is_read_only() {
         (receiver.clone().into_read_only(), false)
     } else {
@@ -449,7 +449,7 @@ fn bind_this(receiver: &mut Dynamic) -> (Dynamic, bool) {
 /// into the caller's storage, so a body that mutates and then raises has
 /// already written; a binder that only restored on success would discard
 /// exactly that.
-fn unbind_this(receiver: &mut Dynamic, taken: Option<Dynamic>, write_back: bool) {
+pub(crate) fn unbind_this(receiver: &mut Dynamic, taken: Option<Dynamic>, write_back: bool) {
     if let (true, Some(value)) = (write_back, taken) {
         *receiver = value;
     }
@@ -3393,8 +3393,9 @@ impl<'e> Vm<'e> {
         // Rewind scope.
         if rewind_scope {
             scope.rewind(scope_start_len);
-        } else if scope_end_len != scope_start_len {
-            // Remove arguments only, leaving new variables in the scope
+        } else if scope.len() >= scope_end_len {
+            // Remove arguments only, leaving new variables in the scope.
+            // An error or `exit` may have removed them already (see `unwind_after_error`).
             scope.remove_range(scope_start_len, scope_end_len - scope_start_len);
         }
 

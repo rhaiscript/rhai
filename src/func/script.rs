@@ -482,7 +482,11 @@ impl Engine {
 
                 let mut vm = crate::grain::Vm::with_global_state(self, global);
 
-                // The value in the `this` pointer is cloned
+                // A constant stays a constant, and is not written back
+                let (bound, write_back) = this_ptr
+                    .as_deref_mut()
+                    .map(crate::grain::vm::bind_this)
+                    .map_or((None, false), |(v, w)| (Some(v), w));
                 let (result, new_this_ptr) = vm.call_function_with_this(
                     program,
                     fn_def.name.as_str(),
@@ -493,14 +497,12 @@ impl Engine {
                     scope,
                     rewind_scope,
                     pos,
-                    this_ptr.as_deref_mut().cloned(),
+                    bound,
                 );
 
                 // Write back new value for the `this` pointer
                 if let Some(this_ptr) = this_ptr.as_deref_mut() {
-                    if let Some(new_this_ptr) = new_this_ptr {
-                        *this_ptr = new_this_ptr;
-                    }
+                    crate::grain::vm::unbind_this(this_ptr, new_this_ptr, write_back);
                 }
 
                 let global = vm.into_global_state();

@@ -543,3 +543,31 @@ fn reading_a_variable_held_by_a_method_call() {
         }
     }
 }
+
+/// A callback cannot modify a constant through `this`, and leaves it a constant.
+#[test]
+fn a_callback_cannot_modify_a_constant_this() {
+    let engine = corpus::engine();
+
+    for source in [
+        "const X = [1, 2]; X.map(|| { this += 1; this })",
+        "const X = [1]; X.call(|| { this = 42; })",
+        "const X = [1]; X.call(|| { this[0] = 42; })",
+        "const X = [1]; X.call(|| this.push(42))",
+        // ... also after a callback that only reads it
+        "const X = [1]; X.map(|| this); X.push(42)",
+    ] {
+        let ast = engine.compile(source).unwrap();
+        let program = Compiler::new().compile(&ast).into_shared();
+        let (mut walked, mut run) = (Scope::new(), Scope::new());
+
+        let results = [engine.eval_ast_with_scope::<Dynamic>(&mut walked, &ast), Vm::new(&engine).eval_with_callbacks(&mut run, &program)];
+
+        for (result, scope) in results.into_iter().zip([&walked, &run]) {
+            let err = format!("{:?}", result.expect_err(source));
+            assert!(err.contains("ErrorAssignmentToConstant") || err.contains("ErrorNonPureMethodCallOnConstant"), "{source}: {err}");
+            let value = format!("{:?}", scope.get("X").unwrap());
+            assert!(value == "[1]" || value == "[1, 2]", "{source}: {value}");
+        }
+    }
+}

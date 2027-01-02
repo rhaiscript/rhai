@@ -205,7 +205,7 @@ mod compile;
 mod format;
 mod pos;
 mod program;
-mod vm;
+pub(crate) mod vm;
 
 #[cfg(not(feature = "no_ast"))]
 pub use compile::Compiler;
