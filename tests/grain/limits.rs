@@ -253,6 +253,35 @@ fn the_walker_agrees_the_loop_is_stopped() {
     assert!(matches!(*err, EvalAltResult::ErrorTooManyOperations(..)), "expected ErrorTooManyOperations, got {err:?}",);
 }
 
+/// When the limit fires as a function enters its `catch` block, the caller's
+/// variables must stay in the scope, like with the walker.
+#[test]
+#[cfg(not(feature = "no_function"))]
+fn a_limit_hit_on_entering_a_catch_keeps_the_callers_variables() {
+    let source = "fn f() { try { throw 1; } catch { } } f()";
+
+    // The walker and the VM count differently, so try every limit up to the
+    // point where both of them finish.
+    for limit in 1..=20 {
+        let mut engine = Engine::new();
+        engine.set_max_operations(limit);
+
+        let ast = engine.compile(source).expect("must compile");
+        let program = Compiler::new().compile(&ast);
+        assert_eq!(program.residual_count(), 0, "must be lowered, not walked");
+
+        let mut walker = Scope::new();
+        walker.push("host", 42_i32);
+        let mut vm = walker.clone();
+
+        let _ = engine.eval_ast_with_scope::<Dynamic>(&mut walker, &ast);
+        let _ = Vm::new(&engine).eval_with_scope(&mut vm, &program);
+
+        assert_eq!(walker.get_value::<i32>("host"), Some(42), "walker, limit {limit}");
+        assert_eq!(vm.get_value::<i32>("host"), Some(42), "VM, limit {limit}");
+    }
+}
+
 /// `max_string_size` is a host's defense, and interpolation is the easiest way
 /// to walk past it — Rhai checks the running total after *every* segment
 /// rather than once at the end, so a script cannot build a huge string and

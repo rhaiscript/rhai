@@ -3572,8 +3572,12 @@ impl<'e> Vm<'e> {
                         // this run failed. Left behind, they would head the
                         // next error's trace.
                         self.clear_faults();
-                        self.engine
-                            .track_operation(&mut self.global, program.position(resume))?;
+                        let pos = program.position(resume);
+                        // Not `?`: that would skip the cleanup below, and the
+                        // caller would then unwind to this frame's floor.
+                        if let Err(err) = self.engine.track_operation(&mut self.global, pos) {
+                            break Err(err);
+                        }
                         start = resume;
                     }
                     Err(err) => break Err(err),
