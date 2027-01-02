@@ -333,7 +333,9 @@ struct Lowering {
     /// the next unrelated error is caught into a block already left.
     handlers: usize,
     /// How many surplus stack slots enclose this point in the lowering, so a
-    /// `break` out of a loop knows how many stack slots to drop.
+    /// `break` or `continue` out of a `switch` or the middle of an expression
+    /// knows how many stack slots to drop. Whatever a statement or expression
+    /// adds is taken off again when it is done.
     stack_surplus: usize,
     /// How many statements enclose the one being lowered, for the marker
     /// [`Lowering::statement`] emits. Restored on the way out, so it is the
@@ -465,7 +467,7 @@ impl Lowering {
         if let Some(value) = value {
             // First evaluate the assigned value first, stash it so the chain
             // can read it back after the lvalue steps have been resolved.
-            self.expression(value);
+            self.operand(value);
         }
 
         // Index values and method arguments are evaluated first, in step
@@ -479,7 +481,7 @@ impl Lowering {
             match step {
                 ChainStep::Index(index, bracket, flags) => {
                     self.caps.insert(Caps::INDEXING);
-                    self.expression(index);
+                    self.operand(index);
                     lowered.push(Step::Index {
                         operand: operands,
                         flags: *flags,
@@ -524,7 +526,7 @@ impl Lowering {
                     };
                     let first = operands;
                     for arg in call.args.iter() {
-                        self.expression(arg);
+                        self.operand(arg);
                         operands += 1;
                     }
                     lowered.push(Step::Method {
@@ -572,13 +574,12 @@ impl Lowering {
     /// Nearly every arm anyone writes has no guard, and those cost no chain at
     /// all.
     fn switch(&mut self, subject: &Expr, sw: &SwitchCasesCollection) -> bool {
-        self.stack_surplus += 1;
-
         // Overlapping range arms have no single answer at runtime, so they are
         // cut into disjoint pieces here instead. See [`cases::split`].
         let ranges = cases::split(&sw.ranges);
 
-        self.expression(subject);
+        // The subject stays on the stack until the end of the switch.
+        self.operand(subject);
 
         // The first table is for the hashed case values.
         let cases_table = self.push_switch();
@@ -657,7 +658,6 @@ impl Lowering {
             // through the same path as `let y = { .. }`.
             self.expression(&sw.expressions[block].rhs);
             if self.defeated {
-                self.stack_surplus -= 1;
                 return false;
             }
             to_end.push(self.emit_jump());
@@ -780,8 +780,6 @@ impl Lowering {
                 default: default_at,
             };
         }
-
-        self.stack_surplus -= 1;
 
         true
     }
@@ -1006,7 +1004,9 @@ impl Lowering {
             depth
         };
 
+        let stack_surplus = self.stack_surplus;
         let lowered = self.lower_statement(stmt);
+        self.stack_surplus = stack_surplus;
 
         #[cfg(feature = "debugging")]
         {
@@ -1557,7 +1557,7 @@ impl Lowering {
                 // Any stack surplus needs to pop.
                 if is_break {
                     // If there is a break value, it must first be rotated beyond
-                    // any switch subjects still on the stack.
+                    // any surplus slots still on the stack.
                     //
                     // `Op::Rotate` can only handle up to 255 slots.
                     let Ok(stack_surplus) = u8::try_from(pop_surplus) else {
@@ -1688,6 +1688,20 @@ impl Lowering {
 
     /// Lower one expression, leaving its value on the stack.
     fn expression(&mut self, expr: &Expr) {
+        let stack_surplus = self.stack_surplus;
+        self.lower_expression(expr);
+        self.stack_surplus = stack_surplus;
+    }
+
+    /// Lower an expression whose value stays on the stack while the rest of the
+    /// enclosing expression or statement is lowered, so that a `break` or
+    /// `continue` in there drops it.
+    fn operand(&mut self, expr: &Expr) {
+        self.expression(expr);
+        self.stack_surplus += 1;
+    }
+
+    fn lower_expression(&mut self, expr: &Expr) {
         match expr {
             Expr::BoolConstant(value, ..) => self.emit(Op::Bool(*value)),
             Expr::Unit(..) => self.emit(Op::Unit),
@@ -1762,7 +1776,7 @@ impl Lowering {
                 self.caps.insert(Caps::ARRAY);
 
                 for (index, element) in elements.iter().enumerate() {
-                    self.expression(element);
+                    self.operand(element);
                     // Positioned at the element, because that is what Rhai
                     // blames when this element is the one that tips the
                     // running total over the limit.
@@ -1799,6 +1813,7 @@ impl Lowering {
                 }
 
                 self.constant(template);
+                self.stack_surplus += 1;
                 self.emit_at(
                     Op::CheckSize {
                         index: 0,
@@ -1810,7 +1825,8 @@ impl Lowering {
                 let mut count = 1;
                 for (key, value) in properties {
                     self.constant(key.name.clone().into());
-                    self.expression(value);
+                    self.stack_surplus += 1;
+                    self.operand(value);
                     self.emit_at(
                         Op::CheckSize {
                             index: count,
@@ -1837,6 +1853,7 @@ impl Lowering {
             // this sees it, so what arrives has at least two segments.
             Expr::InterpolatedString(segments, ..) => {
                 self.emit(Op::InterpolateStart);
+                self.stack_surplus += 1;
                 for segment in segments.iter() {
                     self.expression(segment);
                     // The append carries the segment's own position, because
@@ -1954,8 +1971,11 @@ impl Lowering {
                     }
                     _ => (),
                 }
+                if !matches!(receiver, Receiver::Local(..)) {
+                    self.stack_surplus += 1;
+                }
                 for arg in call.args.iter().skip(1) {
-                    self.expression(arg);
+                    self.operand(arg);
                 }
 
                 self.emit_at(
@@ -1969,7 +1989,7 @@ impl Lowering {
                 );
             } else {
                 for arg in call.args.iter() {
-                    self.expression(arg);
+                    self.operand(arg);
                 }
                 self.emit_at(
                     Op::Call {
@@ -2009,9 +2029,10 @@ impl Lowering {
             // `this` being seen by the value passed.
             if let Receiver::This = receiver {
                 self.emit_at(Op::LoadThis, call.args[0].position());
+                self.stack_surplus += 1;
             }
             for arg in call.args.iter().skip(1) {
-                self.expression(arg);
+                self.operand(arg);
             }
             // A name is resolved here, where its own position is the one an
             // `ErrorVariableNotFound` wants, and then moved under the arguments
@@ -2041,7 +2062,7 @@ impl Lowering {
         }
 
         for arg in call.args.iter() {
-            self.expression(arg);
+            self.operand(arg);
         }
         let op = (argc == 1 || argc == 2)
             .then(|| call.op_token.clone())
@@ -2167,12 +2188,13 @@ impl Lowering {
             }
             (crate::engine::KEYWORD_FN_PTR_CURRY, _) if argc > 1 => {
                 let mut args = call.args.iter();
-                self.expression(args.next().expect("checked by the arity"));
+                self.operand(args.next().expect("checked by the arity"));
                 for arg in args {
                     // The captured variables. These must bind the *cell* — a
                     // flattening read would hand the closure a copy and it
                     // would stop being one.
                     self.unflattened(arg);
+                    self.stack_surplus += 1;
                 }
                 self.emit_at(Op::Curry((argc - 1) as u8), call.args[0].position());
                 self.caps.insert(Caps::FN_PTR | Caps::CURRYING);
@@ -2181,7 +2203,7 @@ impl Lowering {
                 if argc >= 1 && argc <= u8::MAX as usize + 1 =>
             {
                 for arg in call.args.iter() {
-                    self.expression(arg);
+                    self.operand(arg);
                 }
                 self.emit_at(
                     Op::CallFnPtr {
