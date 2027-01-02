@@ -623,8 +623,48 @@ fn eval_keeps_the_walkers_answer() {
         r#"let x = 1; eval("x = 99"); x"#,
         r#"eval("1 + 1")"#,
         r#"eval("let y = 7; y * 3")"#,
+        // What was declared before an error stays in the scope.
+        r#"let x = 1; eval("nope()")"#,
     ] {
         agree_with(&engine, source, |_| {}, false);
+    }
+}
+
+/// Destructuring is not lowered yet, so the walker runs whatever holds one: a
+/// function, or else the whole top level.
+#[test]
+#[cfg(not(feature = "no_index"))]
+fn destructuring_keeps_the_walkers_answer() {
+    let engine = corpus::engine();
+
+    for source in [
+        "let x = 1; let [a, _, c] = [x, 2, 3]; a = 40; a + c",
+        "const [a, ...r] = [1, 2, 3]; r[0] * 10 + a",
+        "let a = 1; { let [a, b] = [2, 3]; a += b; } a",
+        "let s = 0; for p in [[1, 2], [3, 4]] { let [x, y] = p; s += x * y; } s",
+        "let x = if true { let [a, b] = [40, 2]; a + b } else { 0 }; x",
+        #[cfg(not(feature = "no_object"))]
+        "let #{x, p?: #{q}, ...r} = #{x: 1, y: 2}; [x, q, r.y]",
+        #[cfg(all(not(feature = "no_closure"), not(feature = "no_object")))]
+        "let [a, b] = [1, 2]; let f = || { a += b; }; f.call(); f.call(); a",
+        #[cfg(all(not(feature = "no_module"), not(feature = "no_function")))]
+        "const [K, L] = [40, 2]; fn f() { global::K + global::L } f()",
+        #[cfg(not(feature = "no_module"))]
+        "let a = 0; export let [a, [b]] = [1, [2]]; a * 10 + b",
+        // A mismatch declares nothing, and leaves `x` in the scope.
+        "let x = 1; let [a, [b]] = [1, [2, 3]];",
+        "let r = 0; try { let [a, b] = [1]; r = a; } catch { r = 42; } r",
+    ] {
+        agree_with(&engine, source, |_| {}, false);
+    }
+
+    // Only the function that destructures is left to the walker.
+    #[cfg(not(feature = "no_function"))]
+    {
+        let source = "fn sub(p) { let [x, y] = p; x - y } fn add(x, y) { x + y } add(sub([44, 4]), 2)";
+        let ast = engine.compile(source).expect("must compile");
+        assert_eq!(Compiler::new().compile(&ast).num_functions(), 1);
+        agree_with(&engine, source, |_| {}, true);
     }
 }
 

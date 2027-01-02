@@ -59,6 +59,11 @@ Bug fixes
 * A closure can no longer modify a constant that it captures (e.g. `const x = 1; let f = || { x = 2; x };`) when the script is optimized. It is now an error, as without optimization (thanks [`@Vedantaware15`](https://github.com/Vedantaware15) [`#1327`](https://github.com/rhaiscript/rhai/pull/1327)).
 * Assigning to a bit of a BLOB byte (e.g. `x[1][0] = true`), or to a part of a bit-field range or string slice (e.g. `x[8..16][0] = true` or `s[6..11][0] = 'W'`), now changes the original value instead of a copy (thanks [`@AyazAI`](https://github.com/AyazAI) [`#1329`](https://github.com/rhaiscript/rhai/pull/1329)).
 
+New features
+------------
+
+* `let` and `const` can now take apart an array or an object map into several variables at once, e.g. `let [first, _, ...rest] = array;` or `const #{ name, age: years, ... } = person;`. Without `...`, the value must have exactly that shape. `prop?` allows a missing property. Patterns can be nested. Grain does not lower this yet and leaves it to the AST walker. See [`#684`](https://github.com/rhaiscript/rhai/issues/684) (thanks [`@taranjotbuilds`](https://github.com/taranjotbuilds) [`#1316`](https://github.com/rhaiscript/rhai/pull/1316)).
+
 Enhancements
 ------------
 

@@ -1086,6 +1086,11 @@ impl Lowering {
                 Lowered::Empty
             }
 
+            // Not lowered yet. It cannot be a fragment on its own, because it declares
+            // variables that the slot model would not know about.
+            #[cfg(any(not(feature = "no_index"), not(feature = "no_object")))]
+            Stmt::Destructure(..) => Lowered::Defeated,
+
             Stmt::Expr(expr) => {
                 self.expression(expr);
                 Lowered::Value

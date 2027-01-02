@@ -4350,9 +4350,15 @@ impl<'e> Vm<'e> {
                             self.this.as_mut(),
                             expr,
                         ),
-                    }?;
+                    };
 
-                    self.stack.push(value);
+                    // The walker has unwound its own blocks, so an error keeps what
+                    // the top-level statements before it declared.
+                    if !rewind_scope {
+                        self.unwind_floor = scope.len();
+                    }
+
+                    self.stack.push(value?);
                 }
 
                 #[cfg(not(feature = "no_custom_syntax"))]
