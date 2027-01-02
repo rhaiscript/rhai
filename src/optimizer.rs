@@ -403,11 +403,8 @@ impl StmtBlock {
 /// Is this [`Expr`] a constant that is hashable?
 #[inline(always)]
 fn is_hashable_constant(expr: &Expr) -> bool {
-    match expr {
-        _ if !expr.is_constant() => false,
-        Expr::DynamicConstant(v, ..) => v.is_hashable(),
-        _ => false,
-    }
+    expr.get_literal_value(None)
+        .map_or(false, |v| v.is_hashable())
 }
 
 /// Optimize a [statement][Stmt].
